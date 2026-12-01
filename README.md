@@ -1,76 +1,58 @@
 # dev-flow
 
-Plugin de Claude Code con nuestro flujo de trabajo de desarrollo: empezar una subtarea de Jira con su rama y su worktree, el resumen de la mañana, revisar y cerrar PRs, y rellenar los worklogs al final de la jornada.
+A Claude Code plugin for our development workflow: start a Jira subtask with its branch and worktree, get a morning summary, review and close PRs, and fill your worklogs at the end of the day.
 
-Son skills de Claude, así que funcionan igual en macOS, Linux y Windows, y usan los conectores de Claude (Jira, Outlook, Teams) en lugar de tokens propios. Si usas [Herdr](https://herdr.dev), abren los espacios y las pestañas en él; si no, trabajan en la propia sesión de Claude.
+These are Claude skills, so they work the same on macOS, Linux and Windows and use Claude's connectors (Jira, Outlook, Teams) instead of API tokens. With [Herdr](https://herdr.dev) installed they open spaces and tabs there; without it they work in the current Claude session.
 
-## Rutinas
+## Commands
 
-| Comando | Qué hace |
+| Command | What it does |
 |---|---|
-| `/dev-flow:new-subtask OEO-574` | Lee el ticket en Jira y crea su rama con el nombre que da Jira (sub-tarea → `feature/…`, desde la rama de su story; story → `story/…`, desde develop). Si la story aún no tiene rama, la crea en origin desde develop actualizado. Crea el worktree, instala dependencias y abre una sesión de Claude que planifica el ticket. Si Jira no está conectado, se para. |
-| `/dev-flow:good-morning` | PRs que revisar, estado de las tuyas y novedades de las últimas 24 h en develop y tus stories |
-| `/dev-flow:review-pr [n]` | Elige una PR (o la que le digas) y la revisa con `/pr-workflow:code-review` |
-| `/dev-flow:close-pr [rama]` | Borra el worktree, el espacio de Herdr y la rama local de una PR mergeada |
-| `/dev-flow:good-bye [días]` | Rellena los worklogs de Jira pendientes con lo que encuentra en git, GitHub, el calendario y Teams, y te da los fichajes para Factorial |
-| `/dev-flow:my-stories` | Tus ramas story abiertas |
+| `/dev-flow:new-subtask OEO-574` | Creates the ticket's branch with the name Jira suggests, in a new worktree, installs dependencies and opens a Claude session that plans it. A sub-task gets a `feature/` branch from its story's branch, which is created from develop if missing. A story gets a `story/` branch from develop. |
+| `/dev-flow:good-morning` | PRs waiting for your review, the state of yours, and what landed in the last 24 h |
+| `/dev-flow:review-pr [n]` | Picks a PR and reviews it |
+| `/dev-flow:close-pr [branch]` | Removes a merged PR's worktree, Herdr space and local branch |
+| `/dev-flow:good-bye [days]` | Fills pending Jira worklogs from git, GitHub, your calendar and Teams, and gives you the Factorial time sheet |
+| `/dev-flow:my-stories` | Your open story branches |
 
-Todas menos `good-bye` se lanzan dentro del repo. Ninguna escribe en Jira, hace push ni borra nada sin enseñarte antes qué va a hacer y pedirte confirmación.
+Run them inside a repo, except `good-bye`. None of them pushes, deletes or writes to Jira before showing you what it will do and asking.
 
-## Instalar
+## Install
 
-1. Instala [Claude Code](https://claude.com/claude-code), `git`, `gh` (con `gh auth login`) y Python 3.
-2. Conecta en Claude los conectores que usan las rutinas (claude.ai → Settings → Connectors):
-   - Atlassian, que necesitan `new-subtask` y `good-bye`.
-   - Microsoft 365 (Outlook y Teams), para `good-bye`.
-3. Clona el repo y ejecuta el instalador:
+1. Install [Claude Code](https://claude.com/claude-code), `git`, `gh` (logged in) and Python 3.
+2. In claude.ai → Settings → Connectors, connect **Atlassian** (for `new-subtask` and `good-bye`) and **Microsoft 365** (for `good-bye`).
+3. Clone the repo and run the installer:
 
    ```sh
    gh repo clone amdo01/dev-flow
-   python3 dev-flow/install.py          # en Windows: python dev-flow\install.py
+   python3 dev-flow/install.py      # Windows: python dev-flow\install.py
    ```
 
-   Instala el plugin y deja que Claude lea esta carpeta. Si usas varias cuentas de Claude, añade `--claude-dir <carpeta>` una vez por cuenta.
+   With several Claude accounts, run it again with `--claude-dir <folder>` for each extra one.
 
-Para actualizar: `git pull` y vuelve a ejecutar `install.py`. Claude lee el plugin de esta carpeta, así que los cambios en las skills se ven en las sesiones nuevas.
+To update, run `git pull`. Claude reads the plugin straight from this folder, so new sessions pick up the changes.
 
-## Configuración
+## Configuration
 
-Los valores del equipo están en [`config/defaults.json`](config/defaults.json):
-- sitio y proyectos de Jira, y organización de GitHub;
-- carpetas de repos;
-- horario por día de la semana (de ahí salen las horas de la jornada);
-- tickets de reuniones, formación y releases;
-- comando de revisión.
-
-Para cambiar algo solo para ti, crea `~/.config/dev-flow/config.json` con las claves que quieras sobrescribir. Por ejemplo, reglas propias para imputar horas:
+Team defaults live in [`config/defaults.json`](config/defaults.json). To change something just for you, put only those keys in `~/.config/dev-flow/config.json`:
 
 ```json
-{
-  "worklog": {
-    "extra_rules": ["Pruebas y coordinación de ECI → OEO-17"]
-  }
-}
+{ "worklog": { "extra_rules": ["ECI testing and coordination → OEO-17"] } }
 ```
 
-`python3 scripts/config.py` enseña la configuración final.
+`python3 scripts/config.py` prints the merged result.
 
-| Clave | Para qué |
+| Key | Used for |
 |---|---|
-| `jira.site`, `jira.projects` | Sitio de Jira y prefijos de tickets que se buscan en PRs y ramas |
-| `github.owner` | Organización de GitHub en la que `good-bye` busca PRs, revisiones y commits |
-| `repos` | Carpetas con tus repos, para `good-bye` |
-| `worktrees` | Dónde crear los worktrees. Vacío: la carpeta de worktrees de Herdr, o `~/.herdr/worktrees` |
-| `workday` | Tramos de cada día de la semana |
-| `worklog` | Tickets para reuniones, admin, formación y releases, y `extra_rules` |
-| `review_command` | Skill de revisión de PRs de `review-pr` |
-| `timezone` | Zona horaria de los worklogs |
+| `jira.site`, `jira.projects` | Jira site, and the ticket prefixes to look for in PRs and branches |
+| `github.owner` | GitHub organization `good-bye` searches |
+| `repos` | Folders with your repos, for `good-bye` |
+| `worktrees` | Where worktrees go. Empty: Herdr's worktrees folder, or `~/.herdr/worktrees` |
+| `workday` | Working hours per weekday; the daily total comes from them |
+| `worklog` | Tickets for meetings, admin, training and releases, plus your `extra_rules` |
+| `review_command` | Skill that `review-pr` uses |
+| `timezone` | Timezone for worklogs |
 
-## Estructura
+## Layout
 
-| Carpeta | Contenido |
-|---|---|
-| `skills/<rutina>/SKILL.md` | Cada rutina |
-| `scripts/` | Auxiliares en Python que usan las skills: configuración, datos del repo, nombre de rama según Jira, tus stories y la actividad para los worklogs |
-| `config/defaults.json` | Valores del equipo |
-| `.claude-plugin/` | Manifiesto del plugin y del marketplace (este repo es las dos cosas) |
+`skills/<command>/SKILL.md` holds each command. `scripts/` holds the Python helpers they use: config, repo info, branch names, your stories, and activity for worklogs. `.claude-plugin/` makes this repo both the plugin and its marketplace.
