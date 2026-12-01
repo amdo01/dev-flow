@@ -26,7 +26,7 @@ Todas menos `good-bye` se lanzan dentro del repo. Ninguna escribe en Jira, hace 
 3. Clona el repo y ejecuta el instalador:
 
    ```sh
-   git clone <url-de-este-repo> dev-flow
+   gh repo clone amdo01/dev-flow
    python3 dev-flow/install.py          # en Windows: python dev-flow\install.py
    ```
 
