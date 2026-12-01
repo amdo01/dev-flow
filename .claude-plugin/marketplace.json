@@ -1,0 +1,12 @@
+{
+  "name": "dev-flow",
+  "description": "Flujo de trabajo de desarrollo con Jira, GitHub y Claude Code",
+  "owner": { "name": "Andrés Martínez del Olmo" },
+  "plugins": [
+    {
+      "name": "dev-flow",
+      "source": "./",
+      "description": "Subtareas desde Jira con su rama y worktree, resumen de la mañana, revisar y cerrar PRs, worklogs de fin de jornada"
+    }
+  ]
+}

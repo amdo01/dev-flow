@@ -1,0 +1,7 @@
+{
+  "name": "dev-flow",
+  "version": "1.0.0",
+  "description": "Flujo de trabajo de desarrollo: subtareas desde Jira con su rama y worktree, resumen de la mañana, revisar y cerrar PRs, worklogs de fin de jornada",
+  "author": { "name": "Andrés Martínez del Olmo" },
+  "license": "MIT"
+}
