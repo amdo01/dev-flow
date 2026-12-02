@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: 'Trigger: revisar PR, review PR, qué PR reviso. Picks a pull request (by number, or from the ones waiting for your review) and has Claude review it: in a new Herdr tab when Herdr is installed, otherwise here.'
+description: 'Trigger: review PR, which PR should I review. Picks a pull request (by number, or from the ones waiting for your review) and has Claude review it: in a new Herdr tab when Herdr is installed, otherwise here.'
 argument-hint: '[pr number]'
 allowed-tools: Bash(python3 *), Bash(python *), Bash(gh *), Bash(herdr-app *)
 metadata:
@@ -10,7 +10,7 @@ metadata:
 
 # Activation Contract
 
-Load when the user runs `/dev-flow:review-pr [number]` or asks to review a PR. Run it inside the repo. Talk to the user in Spanish.
+Load when the user runs `/dev-flow:review-pr [number]` or asks to review a PR. Run it inside the repo. Answer in the user's language.
 
 # Hard Rules
 

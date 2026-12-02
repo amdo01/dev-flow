@@ -1,6 +1,6 @@
 ---
 name: my-stories
-description: 'Trigger: mis stories, my stories, qué stories tengo abiertas. Lists your open story/* branches in the current repo: ones you opened PRs from or into, or committed to, not merged into develop yet.'
+description: 'Trigger: my stories, which story branches do I have open. Lists your open story/* branches in the current repo: ones you opened PRs from or into, or committed to, not merged into develop yet.'
 allowed-tools: Bash(python3 *), Bash(python *), Bash(git *), Bash(gh *)
 metadata:
   author: Andrés Martínez del Olmo
@@ -9,7 +9,7 @@ metadata:
 
 # Activation Contract
 
-Load when the user runs `/dev-flow:my-stories` or asks which story branches they have open. Run it inside the repo. Talk to the user in Spanish.
+Load when the user runs `/dev-flow:my-stories` or asks which story branches they have open. Run it inside the repo. Answer in the user's language.
 
 # Hard Rules
 

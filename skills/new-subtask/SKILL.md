@@ -1,6 +1,6 @@
 ---
 name: new-subtask
-description: 'Trigger: new subtask, nueva subtarea, empezar ticket, crear rama de un ticket de Jira. Reads the Jira ticket, creates its branch with the name Jira suggests (sub-task → feature/, story → story/) in a new git worktree, from the story branch (created from develop if missing), and opens a new Claude session (a Herdr space when Herdr is installed) that plans it.'
+description: 'Trigger: new subtask, start a ticket, create the branch for a Jira ticket. Reads the Jira ticket, creates its branch with the name Jira suggests (sub-task → feature/, story → story/) in a new git worktree, from the story branch (created from develop if missing), and opens a new Claude session (a Herdr space when Herdr is installed) that plans it.'
 argument-hint: '<jira ticket, e.g. OEO-574>'
 allowed-tools: Bash(git *), Bash(gh *), Bash(herdr-app *), Bash(python3 *), Bash(python *), Bash(pnpm install*), Bash(npm ci*), Bash(yarn install*), mcp__claude_ai_Atlassian_MCP__atlassianUserInfo, mcp__claude_ai_Atlassian_MCP__getAccessibleAtlassianResources, mcp__claude_ai_Atlassian_MCP__getJiraIssue
 metadata:
@@ -10,7 +10,7 @@ metadata:
 
 # Activation Contract
 
-Load when the user runs `/dev-flow:new-subtask [ticket]` or asks to start work on a Jira ticket in a new branch or worktree. Run it from inside the repo. Talk to the user in Spanish.
+Load when the user runs `/dev-flow:new-subtask [ticket]` or asks to start work on a Jira ticket in a new branch or worktree. Run it from inside the repo. Answer in the user's language.
 
 # Hard Rules
 
@@ -45,9 +45,9 @@ Write commands with absolute paths, not shell variables (`P=…; python3 $P/…`
    - If the branch already exists locally (`git show-ref --verify refs/heads/<branch>`), stop: tell the user it exists and where its worktree is (`git worktree list`).
    - If it exists only on origin, the worktree will check it out as it is (tracking it) instead of creating it.
    - The worktree folder is `<worktrees from repo_info>/<branch with "/" replaced by "-">`.
-5. **Confirm.** Show a short summary and ask with AskUserQuestion (Crear / Cancelar):
+5. **Confirm.** Show a short summary and ask with AskUserQuestion (Create / Cancel):
    - ticket: key, type, summary; and the story (key and summary) for a sub-task
-   - branch, and where it comes from; say "nueva, se crea en origin desde develop" when the story branch is new
+   - branch, and where it comes from; say it's new and will be created on origin from develop when the story branch doesn't exist yet
    - the PR target
    - the folder
 6. **New story branch** (only when step 4 said so):

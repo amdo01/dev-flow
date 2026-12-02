@@ -1,6 +1,6 @@
 ---
 name: good-morning
-description: 'Trigger: good morning, buenos días, empezar el día, qué PRs tengo, qué ha cambiado. Morning summary for the current repo: PRs waiting for your review, your open PRs and what they need, and what landed in the last 24h on develop and your story branches. Read-only.'
+description: 'Trigger: good morning, start the day, what PRs do I have, what changed. Morning summary for the current repo: PRs waiting for your review, your open PRs and what they need, and what landed in the last 24h on develop and your story branches. Read-only.'
 allowed-tools: Bash(python3 *), Bash(python *), Bash(git *), Bash(gh *)
 metadata:
   author: Andrés Martínez del Olmo
@@ -9,7 +9,7 @@ metadata:
 
 # Activation Contract
 
-Load when the user runs `/dev-flow:good-morning` or asks how their day starts in a repo: PRs to review, the state of their PRs, what's new. Run it inside the repo. Talk to the user in Spanish.
+Load when the user runs `/dev-flow:good-morning` or asks how their day starts in a repo: PRs to review, the state of their PRs, what's new. Run it inside the repo. Answer in the user's language.
 
 # Hard Rules
 
@@ -31,6 +31,6 @@ Write commands with absolute paths, not shell variables (`P=…; python3 $P/…`
 3. **What's new in the last 24h.** On `origin/<base>` and on each story branch (`origin/story/…`): `git log --since="24 hours ago" --no-merges --format="%h %an %s"`.
    - Group the commits by branch and skip branches with no changes.
    - Say whether any of my open PRs may be affected, for example because its base branch moved or it touches the same files (`git diff --stat`).
-4. **Answer** with two sections, `PRs de hoy` and `Novedades`. Finish with at most 3 suggested next steps.
+4. **Answer** with two sections, `Today's PRs` and `What's new`. Finish with at most 3 suggested next steps.
 
 If `gh` isn't logged in, say so and do only step 3.

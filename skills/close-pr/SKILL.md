@@ -1,6 +1,6 @@
 ---
 name: close-pr
-description: 'Trigger: cerrar PR, close PR, limpiar worktree, borrar rama mergeada. Cleans up after a merged PR: removes the branch worktree, closes its Herdr space if there is one, and deletes the local branch.'
+description: 'Trigger: close PR, clean up worktree, delete merged branch. Cleans up after a merged PR: removes the branch worktree, closes its Herdr space if there is one, and deletes the local branch.'
 argument-hint: '[branch]'
 allowed-tools: Bash(python3 *), Bash(python *), Bash(git *), Bash(gh *), Bash(herdr-app *)
 metadata:
@@ -10,7 +10,7 @@ metadata:
 
 # Activation Contract
 
-Load when the user runs `/dev-flow:close-pr [branch]` or asks to clean up a merged PR's worktree or branch. Run it inside the repo. Talk to the user in Spanish.
+Load when the user runs `/dev-flow:close-pr [branch]` or asks to clean up a merged PR's worktree or branch. Run it inside the repo. Answer in the user's language.
 
 # Hard Rules
 
