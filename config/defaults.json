@@ -1,27 +1,42 @@
 {
-  "timezone": "Europe/Madrid",
+  "timezone": null,
   "jira": {
-    "site": "klikin.atlassian.net",
-    "projects": ["OEO", "BAR", "WAYLET"]
+    "site": null,
+    "projects": []
   },
   "github": {
-    "owner": "klikin-labs"
+    "owner": null
   },
-  "repos": ["~/Documents/klikin"],
+  "repos": [],
   "worktrees": null,
-  "review_command": "/pr-workflow:code-review",
+  "review_command": null,
   "workday": {
-    "mon": ["08:00-14:00", "15:00-17:15"],
-    "tue": ["08:00-14:00", "15:00-17:15"],
-    "wed": ["08:00-14:00", "15:00-17:15"],
-    "thu": ["08:00-14:00", "15:00-17:15"],
-    "fri": ["08:00-15:00"]
+    "mon": [
+      "09:00-13:00",
+      "14:00-17:00"
+    ],
+    "tue": [
+      "09:00-13:00",
+      "14:00-17:00"
+    ],
+    "wed": [
+      "09:00-13:00",
+      "14:00-17:00"
+    ],
+    "thu": [
+      "09:00-13:00",
+      "14:00-17:00"
+    ],
+    "fri": [
+      "09:00-13:00",
+      "14:00-17:00"
+    ]
   },
   "worklog": {
-    "meetings": "OEO-105",
-    "admin": "OEO-105",
-    "training": "OEO-106",
-    "releases": "OEO-107",
+    "meetings": null,
+    "admin": null,
+    "training": null,
+    "releases": null,
     "extra_rules": []
   }
 }

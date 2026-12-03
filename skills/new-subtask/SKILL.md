@@ -1,10 +1,9 @@
 ---
 name: new-subtask
 description: 'Trigger: new subtask, start a ticket, create the branch for a Jira ticket. Reads the Jira ticket, creates its branch with the name Jira suggests (sub-task → feature/, story → story/) in a new git worktree, from the story branch (created from develop if missing), and opens a new Claude session (a Herdr space when Herdr is installed) that plans it.'
-argument-hint: '<jira ticket, e.g. OEO-574>'
+argument-hint: '<jira ticket, e.g. ABC-123>'
 allowed-tools: Bash(git *), Bash(gh *), Bash(herdr-app *), Bash(python3 *), Bash(python *), Bash(pnpm install*), Bash(npm ci*), Bash(yarn install*), mcp__claude_ai_Atlassian_MCP__atlassianUserInfo, mcp__claude_ai_Atlassian_MCP__getAccessibleAtlassianResources, mcp__claude_ai_Atlassian_MCP__getJiraIssue
 metadata:
-  author: Andrés Martínez del Olmo
   version: '1.0'
 ---
 
@@ -26,7 +25,7 @@ Write commands with absolute paths, not shell variables (`P=…; python3 $P/…`
 
 # Steps
 
-1. **Config and Jira connection.** Run `<plugin>/scripts/config.py`. Call the Atlassian connector's `atlassianUserInfo`, and `getAccessibleAtlassianResources` for the `cloudId` of the site in `jira.site`, which `getJiraIssue` needs. If the tool doesn't exist or fails, stop and tell the user to connect Atlassian (claude.ai → Settings → Connectors, or `/mcp` in Claude Code), then run the skill again. If the configured site is not among the accessible ones, say so and stop.
+1. **Config and Jira connection.** Run `<plugin>/scripts/config.py`. Call the Atlassian connector's `atlassianUserInfo`, and `getAccessibleAtlassianResources` for the `cloudId` of the site in `jira.site`, which `getJiraIssue` needs. If the tool doesn't exist or fails, stop and tell the user to connect Atlassian (claude.ai → Settings → Connectors, or `/mcp` in Claude Code), then run the skill again. If `jira.site` is empty, stop and tell the user to set it in the file `config.py --path` prints. If the configured site is not among the accessible ones, say so and stop.
 2. **Ticket.** Take it from the arguments; if there are none, ask for it (format `ABC-123`). Upper-case it. Call `getJiraIssue` with fields `summary`, `issuetype`, `parent`. If the issue doesn't exist or you can't see it, stop and say so.
 3. **Repo.** Run `<plugin>/scripts/repo_info.py`. It gives `repo` (main folder), `name`, `base` (usually develop) and `worktrees` (where worktrees go). Then `git -C <repo> fetch origin --prune`.
 4. **Branch and parent**, from the issue type:

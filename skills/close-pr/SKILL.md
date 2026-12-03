@@ -4,7 +4,6 @@ description: 'Trigger: close PR, clean up worktree, delete merged branch. Cleans
 argument-hint: '[branch]'
 allowed-tools: Bash(python3 *), Bash(python *), Bash(git *), Bash(gh *), Bash(herdr-app *)
 metadata:
-  author: Andrés Martínez del Olmo
   version: '1.0'
 ---
 

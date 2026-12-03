@@ -1,22 +1,23 @@
 ---
 name: good-bye
-description: 'Trigger: good-bye, end of the day, fill worklogs, log hours, Factorial time sheet. Fills the pending Jira worklogs for every workday not filled yet and gives the Factorial time sheet to copy, from local git repos and worktrees, GitHub PRs and reviews, the Outlook calendar and Teams.'
+description: 'Trigger: good-bye, end of the day, fill worklogs, log hours, time sheet. Fills the pending Jira worklogs for every workday not filled yet and gives the time sheet to copy into your HR tool, from local git repos and worktrees, GitHub PRs and reviews, the Outlook calendar and Teams.'
 argument-hint: '[days to fill: 2026-11-20, since Monday…; empty = every pending day]'
 metadata:
-  author: Andrés Martínez del Olmo
   version: '1.0'
 ---
 
 # Activation Contract
 
-Load when the user runs `/dev-flow:good-bye [days]` or asks to fill their Jira worklogs, impute hours, or get their Factorial time sheet. Answer in the user's language.
+Load when the user runs `/dev-flow:good-bye [days]` or asks to fill their Jira worklogs, impute hours, or get their time sheet. Answer in the user's language.
 
 # Configuration
 
 Run `<plugin>/scripts/config.py` before anything else (`<plugin>` is two folders above this skill's base directory). Every value below in `code` comes from it:
 - `workday`: the schedule per weekday; `workday_hours`: the hours it adds up to (the daily total).
 - `worklog`: the tickets for meetings, admin, training and releases, plus the user's `extra_rules`.
-- `jira.site`, `jira.projects`, `github.owner`, `repos`, `timezone`.
+- `jira.site`, `jira.projects`, `github.owner`, `repos`, `timezone` (empty: the computer's local time).
+
+If `jira.site` or any of the four `worklog` tickets is empty, stop: tell the user which keys are missing and to add them to the file `config.py --path` prints. If `github.owner` is empty, carry on without GitHub and say so.
 
 # Hard Rules
 
@@ -30,7 +31,7 @@ Run `<plugin>/scripts/config.py` before anything else (`<plugin>` is two folders
 
 | What | Where |
 |---|---|
-| Development | The PR's ticket (from its description), or the branch / worktree name when there is no PR (`feature-OEO-563-...` → OEO-563) |
+| Development | The PR's ticket (from its description), or the branch / worktree name when there is no PR (`feature-ABC-123-...` → ABC-123) |
 | Meetings and company events (daily, refinement, weekly, company lunch…) | `worklog.meetings` |
 | Admin (vacation, access requests, HR) | `worklog.admin` |
 | Training | `worklog.training` |
@@ -79,14 +80,14 @@ Ask for the OK to write it to Jira.
 
 Use `executeWrite` with `addOrEditJiraIssueWorklog` (`issueIdOrKey`, `timeSpent` like `1h 45m`, `started`, and a short `comment` in the user's language).
 
-- `started` must carry the `timezone` offset for that date (for Madrid, `+0100` in winter and `+0200` in summer). Get it with `python3 -c "import datetime,zoneinfo;print(datetime.datetime.fromisoformat('<day>T12:00').replace(tzinfo=zoneinfo.ZoneInfo('<timezone>')).strftime('%z'))"`.
+- `started` must carry the `timezone` offset for that date (it changes with daylight saving time). Get it with `python3 -c "import datetime,zoneinfo;print(datetime.datetime.fromisoformat('<day>T12:00').replace(tzinfo=zoneinfo.ZoneInfo('<timezone>')).strftime('%z'))"`.
 - Write the first one alone. If it works, send the rest in parallel batches of one or two days.
 - Afterwards, list the day totals again from the responses. Report any failure verbatim.
 
-## 5. Factorial time sheet
+## 5. Time sheet
 
-This session has no browser access, so do not try to open Factorial. Give the user a table to copy, with one row per day written to Jira in this run: date, then entry and exit times from that day's `workday` blocks, and the day total. Remind them to skip any day Factorial shows as a holiday or absence.
+This session has no browser access, so do not try to open the HR tool. Give the user a table to copy, with one row per day written to Jira in this run: date, then entry and exit times from that day's `workday` blocks, and the day total. Remind them to skip any day their HR tool shows as a holiday or absence.
 
 ## 6. Close
 
-Summarise in a few lines: days filled, hours per ticket, the Factorial table, and anything left pending.
+Summarise in a few lines: days filled, hours per ticket, the time-sheet table, and anything left pending.

@@ -3,7 +3,6 @@ name: my-stories
 description: 'Trigger: my stories, which story branches do I have open. Lists your open story/* branches in the current repo: ones you opened PRs from or into, or committed to, not merged into develop yet.'
 allowed-tools: Bash(python3 *), Bash(python *), Bash(git *), Bash(gh *)
 metadata:
-  author: Andrés Martínez del Olmo
   version: '1.0'
 ---
 

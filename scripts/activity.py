@@ -17,16 +17,18 @@ if len(sys.argv) < 2:
     sys.exit(__doc__)
 since = sys.argv[1]
 until = sys.argv[2] if len(sys.argv) > 2 else dt.date.today().isoformat()
-TZ_NAME = CFG.get("timezone") or "Europe/Madrid"
-os.environ["TZ"] = TZ_NAME  # git's format-local dates
-try:
-    from zoneinfo import ZoneInfo
-    TZ = ZoneInfo(TZ_NAME)
-except Exception:  # Windows without tzdata: local time
-    TZ = None
+TZ_NAME = CFG.get("timezone")  # empty: the computer's local time
+TZ = None
+if TZ_NAME:
+    os.environ["TZ"] = TZ_NAME  # git's format-local dates
+    try:
+        from zoneinfo import ZoneInfo
+        TZ = ZoneInfo(TZ_NAME)
+    except Exception:  # Windows without tzdata: local time
+        pass
 FMT = "%Y-%m-%d %a %H:%M"
-owner = CFG["github"]["owner"]
-jira_projects = "|".join(CFG["jira"]["projects"]) or "[A-Z][A-Z0-9]+"
+owner = (CFG.get("github") or {}).get("owner")
+jira_projects = "|".join((CFG.get("jira") or {}).get("projects") or []) or "[A-Z][A-Z0-9]+"
 
 
 def run(*args, cwd=None):
@@ -81,6 +83,9 @@ for common in commons:
         print("### worktree activity (date | worktree | event)")
         print("\n".join(sorted(activity)))
 
+if not owner:
+    print("\n# GitHub\n(github.owner is not set; skipped)")
+    sys.exit(0)
 if subprocess.run(["gh", "auth", "status"], capture_output=True).returncode != 0:
     print("\n# GitHub\n(gh is not logged in; skipped)")
     sys.exit(0)

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Development workflow: start Jira subtasks with their branch and worktree, morning summary, review and close PRs, end-of-day worklogs",
   "author": {
-    "name": "Andrés Martínez del Olmo"
+    "name": "dev-flow"
   },
   "license": "MIT"
 }

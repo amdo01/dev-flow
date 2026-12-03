@@ -3,8 +3,8 @@
 
 The name Jira suggests for a branch: the key in upper case, then the summary in lower
 case, without accents, with every run of other characters turned into one hyphen.
-  branch_name.py feature oeo-574 "[API] Mejoras formato y datos CSV"
-  -> feature/OEO-574-api-mejoras-formato-y-datos-csv"""
+  branch_name.py feature abc-123 "[API] Café export: CSV format"
+  -> feature/ABC-123-api-cafe-export-csv-format"""
 import re, sys, unicodedata
 
 if len(sys.argv) != 4:

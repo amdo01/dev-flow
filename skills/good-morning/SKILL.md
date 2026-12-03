@@ -3,7 +3,6 @@ name: good-morning
 description: 'Trigger: good morning, start the day, what PRs do I have, what changed. Morning summary for the current repo: PRs waiting for your review, your open PRs and what they need, and what landed in the last 24h on develop and your story branches. Read-only.'
 allowed-tools: Bash(python3 *), Bash(python *), Bash(git *), Bash(gh *)
 metadata:
-  author: Andrés Martínez del Olmo
   version: '1.0'
 ---
 

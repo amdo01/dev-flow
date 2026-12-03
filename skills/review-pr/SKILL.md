@@ -4,7 +4,6 @@ description: 'Trigger: review PR, which PR should I review. Picks a pull request
 argument-hint: '[pr number]'
 allowed-tools: Bash(python3 *), Bash(python *), Bash(gh *), Bash(herdr-app *)
 metadata:
-  author: Andrés Martínez del Olmo
   version: '1.0'
 ---
 
@@ -26,7 +25,7 @@ Write commands with absolute paths, not shell variables (`P=…; python3 $P/…`
 2. Take the PR number from the arguments, dropping a leading `#`.
    - Without one, list the PRs waiting for my review: `gh pr list -R <github> --search "review-requested:@me" --json number,title,author`.
    - Ask with AskUserQuestion which one to review, or let me type another number. If there are none, ask for a number.
-3. Choose the review command: `review_command` from the config plus the number (`/pr-workflow:code-review <n>`) if that skill is available in this session; otherwise `/code-review <n>`.
+3. Choose the review command: `review_command` from the config plus the number (for example `/my-plugin:code-review <n>`) if it is set and that skill is available in this session; otherwise `/code-review <n>`.
 4. **Without Herdr** (`herdr` false in the config): run the review command's skill here, in this session, and stop.
 5. **With Herdr**, open the tab in the repo's Herdr space:
    - Find the space: `herdr-app ls` gives JSON with `.spaces[]` (`id`, `name`, `folder`). Pick the one whose `folder` is the repo, or whose `name` is the repo name.

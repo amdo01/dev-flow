@@ -8,11 +8,11 @@ These are Claude skills, so they work the same on macOS, Linux and Windows and u
 
 | Command | What it does |
 |---|---|
-| `/dev-flow:new-subtask OEO-574` | Creates the ticket's branch with the name Jira suggests, in a new worktree, installs dependencies and opens a Claude session that plans it. A sub-task gets a `feature/` branch from its story's branch, which is created from develop if missing. A story gets a `story/` branch from develop. |
+| `/dev-flow:new-subtask ABC-123` | Creates the ticket's branch with the name Jira suggests, in a new worktree, installs dependencies and opens a Claude session that plans it. A sub-task gets a `feature/` branch from its story's branch, which is created from develop if missing. A story gets a `story/` branch from develop. |
 | `/dev-flow:good-morning` | PRs waiting for your review, the state of yours, and what landed in the last 24 h |
 | `/dev-flow:review-pr [n]` | Picks a PR and reviews it |
 | `/dev-flow:close-pr [branch]` | Removes a merged PR's worktree, Herdr space and local branch |
-| `/dev-flow:good-bye [days]` | Fills pending Jira worklogs from git, GitHub, your calendar and Teams, and gives you the Factorial time sheet |
+| `/dev-flow:good-bye [days]` | Fills pending Jira worklogs from git, GitHub, your calendar and Teams, and gives you the time sheet for your HR tool |
 | `/dev-flow:my-stories` | Your open story branches |
 
 Run them inside a repo, except `good-bye`. None of them pushes, deletes or writes to Jira before showing you what it will do and asking.
@@ -24,7 +24,7 @@ Run them inside a repo, except `good-bye`. None of them pushes, deletes or write
 3. Clone the repo and run the installer:
 
    ```sh
-   gh repo clone amdo01/dev-flow
+   git clone <this repo's URL> dev-flow
    python3 dev-flow/install.py      # Windows: python dev-flow\install.py
    ```
 
@@ -34,24 +34,34 @@ To update, run `git pull`. Claude reads the plugin straight from this folder, so
 
 ## Configuration
 
-Team defaults live in [`config/defaults.json`](config/defaults.json). To change something just for you, put only those keys in `~/.config/dev-flow/config.json`:
+[`config/defaults.json`](config/defaults.json) has neutral defaults. Put your team's values, and anything just for you, in `~/.config/dev-flow/config.json`; it only needs the keys you change. A team can share one such file and each person adds their own lines. For example:
 
 ```json
-{ "worklog": { "extra_rules": ["ECI testing and coordination → OEO-17"] } }
+{
+  "timezone": "Europe/Berlin",
+  "jira": { "site": "acme.atlassian.net", "projects": ["ABC", "XYZ"] },
+  "github": { "owner": "acme" },
+  "repos": ["~/code/acme"],
+  "worklog": {
+    "meetings": "ABC-1", "admin": "ABC-1", "training": "ABC-2", "releases": "ABC-3",
+    "extra_rules": ["Support for customer X → ABC-42"]
+  }
+}
 ```
 
 `python3 scripts/config.py` prints the merged result.
 
 | Key | Used for |
 |---|---|
-| `jira.site`, `jira.projects` | Jira site, and the ticket prefixes to look for in PRs and branches |
-| `github.owner` | GitHub organization `good-bye` searches |
+| `jira.site` | Your Jira site. Required by `new-subtask` and `good-bye` |
+| `jira.projects` | Ticket prefixes to look for in PRs and branches. Empty: any `ABC-123` |
+| `github.owner` | GitHub organization or user `good-bye` searches. Empty: GitHub is skipped |
 | `repos` | Folders with your repos, for `good-bye` |
 | `worktrees` | Where worktrees go. Empty: Herdr's worktrees folder, or `~/.herdr/worktrees` |
-| `workday` | Working hours per weekday; the daily total comes from them |
-| `worklog` | Tickets for meetings, admin, training and releases, plus your `extra_rules` |
-| `review_command` | Skill that `review-pr` uses |
-| `timezone` | Timezone for worklogs |
+| `workday` | Working hours per weekday (default 9–13 and 14–17, Monday to Friday); the daily total comes from them |
+| `worklog` | Tickets for meetings, admin, training and releases (required by `good-bye`), plus your `extra_rules` |
+| `review_command` | Skill that `review-pr` uses. Empty: `/code-review` |
+| `timezone` | Timezone for worklogs. Empty: the computer's |
 
 ## Layout
 

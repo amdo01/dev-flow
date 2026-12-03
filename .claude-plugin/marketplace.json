@@ -2,7 +2,7 @@
   "name": "dev-flow",
   "description": "Development workflow with Jira, GitHub and Claude Code",
   "owner": {
-    "name": "Andrés Martínez del Olmo"
+    "name": "dev-flow"
   },
   "plugins": [
     {
