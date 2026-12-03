@@ -62,7 +62,7 @@ Write commands with absolute paths, not shell variables (`P=…; python3 $P/…`
    - `package-lock.json` → `npm ci --prefer-offline`
    - `yarn.lock` → `yarn install --frozen-lockfile`
    - none → skip.
-9. **Planning session.**
+9. **Planning session.** The new session answers in the language of its first message, so write the task text below in the user's language (the one they use with you), not in English, and end it with "Answer in <that language>." (also in that language). The English text is only the template.
    - When `herdr` is true in the config, open a Herdr space:
 
      ```
