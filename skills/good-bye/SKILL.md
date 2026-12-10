@@ -1,6 +1,6 @@
 ---
 name: good-bye
-description: 'Trigger: good-bye, end of the day, fill worklogs, log hours, time sheet. Fills the pending Jira worklogs for every workday not filled yet and gives the time sheet to copy into your HR tool, from local git repos and worktrees, GitHub PRs and reviews, the Outlook calendar and Teams.'
+description: 'Trigger: good-bye, end of the day, fill worklogs, log hours, time sheet. Fills the pending Jira worklogs for every workday not filled yet and gives the time sheet to copy into your HR tool, from local repos and worktrees (commits, edited files, Claude Code sessions), GitHub PRs and reviews, Jira comments and changes, Outlook mail and calendar, and Teams.'
 argument-hint: '[days to fill: 2026-11-20, since Monday…; empty = every pending day]'
 metadata:
   version: '1.0'
@@ -60,19 +60,30 @@ Write commands with absolute paths, not shell variables (`P=…; python3 $P/…`
 
 ## 2. Gather evidence for the pending days
 
-Run these in parallel:
+Be exhaustive: every source below, for every pending day, every page of results. A partial read is the main way this skill goes wrong, so never stop at the first page and never skip a source because another one already "looks enough". Get the user's email and name with `get_me` first.
 
-- **Commits, worktrees and GitHub:** `python3 <plugin>/scripts/activity.py <first day> <last day>` (`python` on Windows). It takes about 30 s and prints, in the `timezone`:
-  - **Local git:** for every repo under the worktrees folder and `repos`, my commits with their branch and the worktree activity. `reset: moving to HEAD` usually means a tool (like Herdr) opened that worktree; a rebase or amend is also work on that ticket.
-  - **GitHub (`github.owner`):** my PRs and the reviews I submitted on other people's PRs, then my commits. A review's time goes to the colleague's PR ticket. Review times are exact. For my PRs the times are creation and last update, and anyone's comment or merge moves the update time, so use them as a hint, not as proof.
-  - Each PR line has a `tickets` column with the Jira keys from the PR description, the branch's key first. The PR's ticket is the first one; the others are related tickets, not where the time goes. If a PR has no key in its description, the column falls back to the branch name. For local commits with no PR, the key comes from the branch (`feature/BAR-1376-...` → BAR-1376).
-- **Calendar:** `outlook_calendar_search` with query `*`, the date range and `order: oldest`. Page with `offset` until there is no `nextOffset`. The result is large, so extract it with `jq` from the saved file. Ignore `isCancelled` events and all-day "Casa" events. Ignore `showAs: free` lab reservations unless Teams shows the user joined.
-- **Teams:** if there are 1–2 days, call `chat_message_search` yourself with query `*`, sender = the user's email and the range. For more days, delegate to one subagent so the messages stay out of the main context. Either way, compute the time from the message `id` (epoch ms), not `createdDateTime`, which is sometimes shifted. Convert it to the `timezone`. Return time blocks per day with the topic in a few words, ticket keys, and who it was with.
-- **Ticket titles:** one `searchJiraIssuesUsingJql` with `key in (...)` for every key seen, to name them in the table and check the assignee and status.
+With more than 2 pending days, run the sources as parallel subagents (one per source: Jira, mail, Teams, calendar), so their raw output stays out of the main context. Give each one the date range, the `timezone`, the user's email, accountId and the cloudId, and ask it to return **every** item as one line `day | start–end | ticket keys or topic | who with | evidence`, plus a count of items read per day. Run the local script yourself.
+
+- **Local work:** `python3 <plugin>/scripts/activity.py <first day> <last day>` (`python` on Windows). It can take a few minutes over a long range: run it in the background and wait for it. It covers every repo, worktree and loose folder under the worktrees folder and `repos`, and prints in the `timezone`:
+  - **Commits** with their branch, including the ones GitHub created when my PRs were merged (a commit on develop/master/release whose subject ends in `(#n)` is PR n being merged: it marks the merge, not the work), and **worktree activity** (reflog). `reset: moving to HEAD` usually means a tool (like Herdr) opened that worktree; a rebase or amend is also work on that ticket.
+  - **Files edited**: blocks of continuous saving per repo, worktree or loose folder, committed or not. This is the main evidence for work that has no commit yet. Lines marked `bulk` are checkouts, pulls or installs: they only show the folder was opened then. Loose folders and files named after a ticket (`OEO-170`, `OEO-472.xlsx`) count for that ticket.
+  - **Claude Code sessions**: blocks of prompts per folder, with the first prompt. The folder or the prompt usually names the ticket. Sessions survive removed worktrees, so they also cover work whose worktree is gone.
+  - **GitHub (`github.owner`)**: my PRs and the reviews I submitted on other people's PRs, then my commits. A review's time goes to the colleague's PR ticket. Review times are exact. For my PRs the times are creation and last update, and anyone's comment or merge moves the update time, so use them as a hint, not as proof.
+  - Each PR line has a `tickets` column with the Jira keys from the PR description, the branch's key first. The PR's ticket is the first one; the others are related tickets, not where the time goes. For local work with no PR, the key comes from the branch or folder name (`feature/BAR-1376-...` → BAR-1376).
+- **Jira activity:** everything the user did in Jira, not only worklogs.
+  - `getWorkActivity` with `activity: "all"`, `types: "jira,comments,docs"`, `from`/`to` as ISO datetimes with the `timezone` offset, `itemsPerSection: "100"`, `hydrate: "summary"`. If a section reports more items than it returned, narrow the window (one day at a time).
+  - Also `searchJiraIssuesUsingJql` with `issuekey in updatedBy(currentUser(), "<first day>", "<last day> 23:59")`, fields `["summary","status","assignee","comment"]`, all pages. For each issue, keep the user's comments created in range (exact time) and, from the issue's changelog (`getJiraIssue` with `expand: "changelog"`; if that isn't accepted, find the changelog operation with `discover`), the user's own changes in range (transitions, edits, assignments).
+  - A comment or transition is a timestamp on that ticket: it anchors a block but does not prove its length; size it with the evidence around it.
+- **Mail:** `outlook_email_search` with `sender` = the user's email, `afterDateTime`/`beforeDateTime` for the range, `limit: 25`, paging with `offset` until there is no `nextOffset` (this finds the mail they sent: replies, forwards, new threads). Then the same without `sender` and with `recipient` = the user's email, to see the threads they were part of. Keep subject, time, the other people and any ticket key. A sent mail is exact; received mail is only context.
+- **Teams:** `chat_message_search` with query `*`, `sender` = the user's email and the range, `limit: 25`, paging with `offset` until there is no `nextOffset`. This includes 1:1, group, meeting and channel messages. If a day has a gap with no other evidence, also search that window without `sender` to see the conversations the user was in. Compute each message's time from its `id` (epoch ms), not `createdDateTime`, which is sometimes shifted, and convert it to the `timezone`. Group messages into blocks per conversation with the topic in a few words, ticket keys and who it was with.
+- **Calendar:** `outlook_calendar_search` with query `*`, the date range and `order: oldest`, `limit: 25`, paging with `offset` until there is no `nextOffset`. The result is large, so extract it with `jq` from the saved file. Ignore `isCancelled` events, events the user declined, and all-day out-of-office reminders that aren't real absences. Ignore `showAs: free` reservations unless Teams or other evidence shows the user was there.
+- **Ticket titles:** one `searchJiraIssuesUsingJql` with `key in (...)` for every key seen in any source, to name them in the table and check the assignee and status.
+
+Before proposing, check coverage: for every pending day, list how many items each source returned (commits, file blocks, Claude blocks, PR/review events, Jira comments/changes, mails sent, Teams messages, meetings). A source with 0 items on a workday is suspicious: re-run it for that day before accepting it, and say in the proposal if it stays empty. Never mark a gap ❓ until all sources have been checked for that window.
 
 ## 3. Propose
 
-Show one table per day. Each row has: start time · ticket · duration · evidence, marked **✓** (commit/calendar), **≈** (deduced from Teams) or **❓** (gap or unknown ticket). Each day adds up to its `workday_hours`. Show totals per day and per ticket. Below the table, ask about every ❓ in one go.
+Show one table per day. Each row has: start time · ticket · duration · evidence, marked **✓** (commit, saved files, Claude session, Jira change, sent mail or meeting), **≈** (deduced from Teams or nearby evidence) or **❓** (gap or unknown ticket). Under each day, one line with the per-source counts from the coverage check. Each day adds up to its `workday_hours`. Show totals per day and per ticket. Below the table, ask about every ❓ in one go.
 
 Ask for the OK to write it to Jira.
 
