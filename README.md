@@ -30,7 +30,7 @@ Run them inside a repo, except `good-bye`. None of them pushes, deletes or write
 
    With several Claude accounts, run it again with `--claude-dir <folder>` for each extra one.
 
-To update, run `git pull`. Claude reads the plugin straight from this folder, so new sessions pick up the changes.
+To update, run `git pull`, then `claude plugin marketplace update dev-flow` and `claude plugin update dev-flow@dev-flow`, and restart Claude. Claude keeps a copy of each version, so a change only reaches it when `version` in `.claude-plugin/plugin.json` goes up.
 
 ## Configuration
 
