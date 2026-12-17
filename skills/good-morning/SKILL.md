@@ -3,7 +3,7 @@ name: good-morning
 description: 'Trigger: good morning, start the day, what is pending, prepare my daily. Morning secretary: what you left pending (your and your team''s PRs, your Jira board, unanswered Teams, unread mail from people) and a script for the daily scrum; repo PRs only without a work setup.'
 allowed-tools: Bash(python3 *), Bash(python *), Bash(git *), Bash(gh *)
 metadata:
-  version: '4.1'
+  version: '4.2'
 ---
 
 # Activation Contract
@@ -24,7 +24,7 @@ Run `<plugin>/scripts/config.py` first (`<plugin>` is two folders above this ski
 - The script `morning_report.py` decides what goes in the summary: which items are pending, the Jira board warnings, the release risk, the priorities, the caps. Do not add, drop, reorder or reword its items, and do not compute any of that yourself.
 - Never write a source file (`jira.json`, `mail.json`, `teams.json`, `calendar.json`) with made-up data. Partial data is allowed only as the schemas say (page caps, listed in `capped`). The only file you may write yourself is an `unavailable` one, for a connector this session doesn't have.
 - GitHub, mail, Teams and calendar are read-only: never comment, approve, merge, push, reply, send or mark anything.
-- Jira is read-only too: the board warnings are for the user to check, never applied by you.
+- Jira: change nothing until the user approves board warnings by number or ticket (step 5), and then only those.
 
 # Paths
 
@@ -58,7 +58,7 @@ Run `<report> render --lang <es|en>` (the user's language; `en` for any other).
 
 1. Print everything the render printed **above** the `<!--` line, exactly as it is.
 2. Add **the daily script** (below), written only from the facts **below** the `<!--` line. Never show those facts as they are.
-3. If there are PRs to review, end with one line offering `/dev-flow:review-pr <n>`. No other question.
+3. End with one question, in the user's language: which board warnings to apply in Jira (by number, by ticket, all, or none), only if there are any; and, if there are PRs to review, whether to start a review (`/dev-flow:review-pr <n>`).
 
 ### Daily script
 
@@ -69,6 +69,17 @@ What the user will say at the daily scrum, in their language, for the team, unde
 - **Hoy / Today:** finish before starting: the `first things`, then the `in progress` ticket closest to done.
 
 Mark with `(?)` anything the facts don't confirm.
+
+## 5. Apply board warnings (only what the user approved)
+
+Read `<folder>/fixes.json`: a list of numbered warnings, each with its `fixes` (`kind`, `key`, `target`). An approved number applies all its fixes; an approved ticket applies only that ticket's fixes. For each fix:
+
+- `transition`: get the issue's transitions (find the operation with `discover` once, then reuse it), pick the one that leads to `target`, and run `transitionJiraIssue`. If no transition leads there, say so; don't pick another.
+- `assign`: `editJiraIssue` with assignee = the `account_id` in `jira.json`.
+- `estimate`: ask the user the new remaining time first, then `editJiraIssue`.
+- `ask`, `raise`: prompts for the user, not Jira changes. If they want a comment, show its text first, then `addOrEditJiraIssueComment`.
+
+Independent fixes go in parallel. Report one line per ticket (done, or the failure verbatim).
 
 # Repo mode
 

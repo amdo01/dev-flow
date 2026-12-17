@@ -12,7 +12,7 @@ The deterministic part of good-morning. Every run of the skill goes through it:
   check           validates every file. Exits 1 and lists what is missing or wrong.
   render          runs check, then applies every rule (Jira board, release risk, pending
                   mail and Teams, priorities) and prints the summary, followed by the facts
-                  for the daily script. Also writes fixes.json (the numbered Jira fixes).
+                  for the daily script. Also writes fixes.json (the numbered board warnings, each with its fixes).
 
 A source may be {"status": "unavailable", "reason": "..."} when its connector is missing;
 the summary then says so in its coverage line."""
@@ -467,7 +467,7 @@ L = {
 "es": {
     "title": "Buenos días", "first": "Lo primero", "prs": "PRs", "to_review": "Para revisar", "followups": "Seguimiento",
     "mine": "Tuyas con tareas", "waiting_others": "{n} más tuyas esperando a otros", "stale": "Paradas {d}+ días: {list} (¿cerrar o retomar?)",
-    "mentioned": "Te mencionan", "story_moves": "Mergeado en tus ramas story", "jira": "Jira", "fixes": "Avisos del tablero (revísalos tú en Jira)",
+    "mentioned": "Te mencionan", "story_moves": "Mergeado en tus ramas story", "jira": "Jira", "fixes": "Avisos del tablero",
     "unanswered": "Comentarios sin responder", "comms": "Correo y Teams", "today": "Hoy", "no_meetings": "sin reuniones",
     "release": "Release", "coverage": "Cobertura", "more": "+{n} más", "direct": "directa", "team": "vía equipo",
     "rereview": "re-revisión", "old": "{a}", "overdue": "atrasado", "new": "nuevo", "unavailable": "no disponible", "capped": "recortado", "move_to": "Pasar a **{target}**",
@@ -506,7 +506,7 @@ L = {
 "en": {
     "title": "Good morning", "first": "First things", "prs": "PRs", "to_review": "To review", "followups": "Follow-ups",
     "mine": "Yours with something to do", "waiting_others": "{n} more of yours waiting on others", "stale": "Idle {d}+ days: {list} (close or revive?)",
-    "mentioned": "Mentioning you", "story_moves": "Merged into your story branches", "jira": "Jira", "fixes": "Board warnings (check them in Jira)",
+    "mentioned": "Mentioning you", "story_moves": "Merged into your story branches", "jira": "Jira", "fixes": "Board warnings",
     "unanswered": "Unanswered comments", "comms": "Mail and Teams", "today": "Today", "no_meetings": "no meetings",
     "release": "Release", "coverage": "Coverage", "more": "+{n} more", "direct": "direct", "team": "via team",
     "rereview": "re-review", "old": "{a}", "overdue": "overdue", "new": "new", "unavailable": "unavailable", "capped": "capped", "move_to": "Move to **{target}**",
@@ -729,8 +729,22 @@ def run_render(args):
             target = flow.get("start") or t["next_status"]
             fix("transition", t["fix_move"].format(key=key, status=status, target=target, why=t["why_parent_progress"]), key, flow.get("start"))
     unanswered = [c for c in jira.get("comments", []) if not c["by_me"] and c["addressed_to_me"] and not c["answered"]]
+    # numbered warning lines: one per target status for moves, one per other fix
+    moves, groups = {}, []
+    for f in fixes:
+        if f["kind"] == "transition" and f.get("target"):
+            if f["target"] not in moves:
+                moves[f["target"]] = {"text": None, "fixes": []}
+                groups.append(moves[f["target"]])
+            moves[f["target"]]["fixes"].append(f)
+        else:
+            groups.append({"text": f["text"], "fixes": [f]})
+    for n, g in enumerate(groups, 1):
+        g["n"] = n
+        if g["text"] is None:
+            g["text"] = f"{t['move_to'].format(target=g['fixes'][0]['target'])}: {', '.join(x['key'] for x in g['fixes'])}"
     with open(os.path.join(out, "fixes.json"), "w", encoding="utf-8") as f:
-        json.dump(fixes, f, ensure_ascii=False, indent=1)
+        json.dump(groups, f, ensure_ascii=False, indent=1)
 
     # ---- mail and Teams
     comms = []
@@ -752,10 +766,10 @@ def run_render(args):
     actions = []
     for pr in sorted(gh.get("review_requested", []), key=lambda p: (not p["direct"], p["created"])):
         if not pr["draft"]:
-            actions.append(t["act_review"].format(pr=pr_ref(pr), a=pr["author"]) + f" · {pr['url']}")
+            actions.append(t["act_review"].format(pr=pr_ref(pr), a=pr["author"]) + f" · «{pr['title'][:60]}» · {pr['url']}")
     for pr in gh.get("followups", []):
         if any(n["code"] in ("new_commits", "threads_answered") for n in pr["notes"]):
-            actions.append(t["act_followup"].format(pr=pr_ref(pr), notes="; ".join(code(lang, n) for n in pr["notes"])))
+            actions.append(t["act_followup"].format(pr=pr_ref(pr), notes="; ".join(code(lang, n) for n in pr["notes"])) + f" · «{pr['title'][:60]}» · {pr['url']}")
     for c in comms:
         if c["overdue"]:
             actions.append(t["act_comm"].format(who=c["who"], src=c["src"], ask=c["what"]))
@@ -763,7 +777,7 @@ def run_render(args):
     mine_todo = [p for p in gh.get("mine", []) if any(x["code"] in order for x in p["todo"])]
     mine_todo.sort(key=lambda p: min(order.index(x["code"]) for x in p["todo"] if x["code"] in order))
     for pr in mine_todo:
-        actions.append(t["act_mine"].format(pr=pr_ref(pr), todo="; ".join(code(lang, x) for x in pr["todo"])))
+        actions.append(t["act_mine"].format(pr=pr_ref(pr), todo="; ".join(code(lang, x) for x in pr["todo"])) + f" · «{pr['title'][:60]}» · {pr['url']}")
     for r in risk_items:
         actions.append(t["act_risk"].format(key=r["key"], b=branch, rel=r["release"]))
     for c in unanswered:
@@ -828,14 +842,7 @@ def run_render(args):
         lines.append(f"\n### {t['jira']}")
         if fixes:
             lines.append(f"**{t['fixes']}**")
-            moves, other = {}, []
-            for f in fixes:
-                if f["kind"] == "transition" and f.get("target"):
-                    moves.setdefault(f["target"], []).append(f["key"])
-                else:
-                    other.append(f"- {f['text']}")
-            lines += [f"- {t['move_to'].format(target=target)}: {', '.join(keys)}" for target, keys in moves.items()]
-            lines += capped(lang, other, 6)
+            lines += [f"{g['n']}. {g['text']}" for g in groups]
         if forgotten:
             lines.append(t["forgotten"].format(n=len(forgotten), list=", ".join(forgotten[:8]) + (" …" if len(forgotten) > 8 else "")))
         if unanswered:
