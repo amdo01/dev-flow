@@ -3,7 +3,7 @@ name: good-morning
 description: 'Trigger: good morning, start the day, what is pending, prepare my daily. Morning secretary: what you left pending (your and your team''s PRs, your Jira board, unanswered Teams, unread mail from people) and a script for the daily scrum; repo PRs only without a work setup.'
 allowed-tools: Bash(python3 *), Bash(python *), Bash(git *), Bash(gh *)
 metadata:
-  version: '4.2'
+  version: '4.3'
 ---
 
 # Activation Contract
@@ -56,7 +56,7 @@ Run `<report> render --lang <es|en>` (the user's language; `en` for any other).
 
 ## 4. Answer
 
-1. Print everything the render printed **above** the `<!--` line, exactly as it is.
+1. Print everything the render printed **above** the `<!--` line, exactly as it is, with nothing before it. It already lists each item once: don't repeat any of it.
 2. Add **the daily script** (below), written only from the facts **below** the `<!--` line. Never show those facts as they are.
 3. End with one question, in the user's language: which board warnings to apply in Jira (by number, by ticket, all, or none), only if there are any; and, if there are PRs to review, whether to start a review (`/dev-flow:review-pr <n>`).
 
@@ -68,7 +68,7 @@ What the user will say at the daily scrum, in their language, for the team, unde
 - **Bloqueos / Blockers:** from `possible impediments`, naming who could help. "Ninguno" / "None" if empty.
 - **Hoy / Today:** finish before starting: the `first things`, then the `in progress` ticket closest to done.
 
-Mark with `(?)` anything the facts don't confirm.
+Name tickets as the summary does (`OEO-196 Guardar errores en el payout`), never a bare key or a PR number alone. Mark with `(?)` anything the facts don't confirm.
 
 ## 5. Apply board warnings (only what the user approved)
 

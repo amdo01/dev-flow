@@ -465,12 +465,12 @@ def run_check(args):
 
 L = {
 "es": {
-    "title": "Buenos días", "first": "Lo primero", "prs": "PRs", "to_review": "Para revisar", "followups": "Seguimiento",
+    "title": "Buenos días", "first": "Para hoy", "prs": "PRs", "to_review": "Para revisar", "followups": "Seguimiento",
     "mine": "Tuyas con tareas", "waiting_others": "{n} más tuyas esperando a otros", "stale": "Paradas {d}+ días: {list} (¿cerrar o retomar?)",
-    "mentioned": "Te mencionan", "story_moves": "Mergeado en tus ramas story", "jira": "Jira", "fixes": "Avisos del tablero",
+    "mentioned": "Te mencionan", "story_moves": "Mergeado en tus ramas story", "jira": "Jira", "fixes": "Tablero Jira (dime cuáles aplico)",
     "unanswered": "Comentarios sin responder", "comms": "Correo y Teams", "today": "Hoy", "no_meetings": "sin reuniones",
     "release": "Release", "coverage": "Cobertura", "more": "+{n} más", "direct": "directa", "team": "vía equipo",
-    "rereview": "re-revisión", "old": "{a}", "overdue": "atrasado", "new": "nuevo", "unavailable": "no disponible", "capped": "recortado", "move_to": "Pasar a **{target}**",
+    "rereview": " (re-revisión)", "old": "{a}", "overdue": "atrasado", "new": "nuevo", "unavailable": "no disponible", "capped": "recortado", "move_to": "Pasar a **{target}**",
     "mail": "correo", "teams_l": "Teams", "issues_gh": "Issues de GitHub asignadas",
     "phase_sprint": "{v}: corte de {b} el {cut} (en {n} días laborables) · regresión {rs}–{re} · despliegue {dep}",
     "phase_regression": "{v} en regresión hasta el {re} (despliegue {dep}). Lo que entre ahora en {b} va a la siguiente release",
@@ -498,18 +498,27 @@ L = {
               "no_reviewer": "sin revisor", "ready_to_merge": "aprobada, lista para mergear", "approved_by": "aprobada por {by}",
               "new_commits": "commits nuevos desde tu revisión", "threads_answered": "{n} hilo(s) contestado(s)",
               "new_comments": "{n} comentario(s) nuevo(s)", "you_requested_changes": "pediste cambios"},
+    "do_comm": "{icon} **{who}** · hace {ago} · {ask}", "do_review": "👀 Revisar PR de @{a}{re}: {pr}",
+    "do_followup": "👀 {notes}: {pr}", "do_mine": "🔧 {todo}: {pr}", "do_jira_comment": "💬 {key} · contestar a {who} en Jira",
+    "watch": "Para vigilar", "nothing": "Nada pendiente 🎉", "ends": "acaba", "all_ok": "todas las fuentes ✓",
+    "rel_short": "{v}: corte {cut} ({n} días lab.)",
+    "w_untested": "🧪 En {b} sin probar (entra en {rel}): ", "w_waiting": "⏳ Tuyas esperando a otros: ",
+    "w_news": "🔔 Novedades en PRs que revisaste: ", "w_mentioned": "🔔 Te mencionan: ", "w_story": "🔀 Mergeado en tus ramas story: ",
+    "w_forgotten": "🗂️ Asignadas, fuera del sprint y sin movimiento {d}+ días (¿cerrar o devolver?): ",
+    "w_stale": "💤 PRs paradas {d}+ días (¿cerrar o retomar?): ", "w_issues": "Issues de GitHub asignadas: ",
+    "src_jira": "Jira", "src_mail": "correo", "src_teams": "Teams", "src_calendar": "calendario",
     "act_review": "Revisar {pr} de @{a}", "act_followup": "Mirar {pr}: {notes}", "act_mine": "{pr}: {todo}",
     "act_comm": "Responder a {who} ({src}): {ask}", "act_jira_comment": "Responder en {key} a {who}",
     "act_risk": "Probar o avisar: {key} está en {b} sin probar y entra en {rel}",
     "facts": "Datos para el guion de la daily (no los muestres tal cual)",
 },
 "en": {
-    "title": "Good morning", "first": "First things", "prs": "PRs", "to_review": "To review", "followups": "Follow-ups",
+    "title": "Good morning", "first": "Today", "prs": "PRs", "to_review": "To review", "followups": "Follow-ups",
     "mine": "Yours with something to do", "waiting_others": "{n} more of yours waiting on others", "stale": "Idle {d}+ days: {list} (close or revive?)",
-    "mentioned": "Mentioning you", "story_moves": "Merged into your story branches", "jira": "Jira", "fixes": "Board warnings",
+    "mentioned": "Mentioning you", "story_moves": "Merged into your story branches", "jira": "Jira", "fixes": "Jira board (tell me which to apply)",
     "unanswered": "Unanswered comments", "comms": "Mail and Teams", "today": "Today", "no_meetings": "no meetings",
     "release": "Release", "coverage": "Coverage", "more": "+{n} more", "direct": "direct", "team": "via team",
-    "rereview": "re-review", "old": "{a}", "overdue": "overdue", "new": "new", "unavailable": "unavailable", "capped": "capped", "move_to": "Move to **{target}**",
+    "rereview": " (re-review)", "old": "{a}", "overdue": "overdue", "new": "new", "unavailable": "unavailable", "capped": "capped", "move_to": "Move to **{target}**",
     "mail": "mail", "teams_l": "Teams", "issues_gh": "GitHub issues assigned",
     "phase_sprint": "{v}: {b} is cut on {cut} (in {n} workdays) · regression {rs}–{re} · deploy {dep}",
     "phase_regression": "{v} in regression until {re} (deploy {dep}). What reaches {b} now goes to the next release",
@@ -537,6 +546,15 @@ L = {
               "no_reviewer": "no reviewer", "ready_to_merge": "approved, ready to merge", "approved_by": "approved by {by}",
               "new_commits": "new commits since your review", "threads_answered": "{n} thread(s) answered",
               "new_comments": "{n} new comment(s)", "you_requested_changes": "you requested changes"},
+    "do_comm": "{icon} **{who}** · {ago} ago · {ask}", "do_review": "👀 Review @{a}'s PR{re}: {pr}",
+    "do_followup": "👀 {notes}: {pr}", "do_mine": "🔧 {todo}: {pr}", "do_jira_comment": "💬 {key} · reply to {who} in Jira",
+    "watch": "Keep an eye on", "nothing": "Nothing pending 🎉", "ends": "ends", "all_ok": "all sources ✓",
+    "rel_short": "{v}: cut {cut} ({n} workdays)",
+    "w_untested": "🧪 In {b} untested (goes into {rel}): ", "w_waiting": "⏳ Yours, waiting on others: ",
+    "w_news": "🔔 News on PRs you reviewed: ", "w_mentioned": "🔔 Mentioning you: ", "w_story": "🔀 Merged into your story branches: ",
+    "w_forgotten": "🗂️ Assigned, out of the sprint and idle {d}+ days (close or hand back?): ",
+    "w_stale": "💤 PRs idle {d}+ days (close or resume?): ", "w_issues": "GitHub issues assigned: ",
+    "src_jira": "Jira", "src_mail": "mail", "src_teams": "Teams", "src_calendar": "calendar",
     "act_review": "Review {pr} by @{a}", "act_followup": "Check {pr}: {notes}", "act_mine": "{pr}: {todo}",
     "act_comm": "Reply to {who} ({src}): {ask}", "act_jira_comment": "Reply on {key} to {who}",
     "act_risk": "Test or warn: {key} is in {b} untested and goes into {rel}",
@@ -762,116 +780,125 @@ def run_render(args):
                               "when": when, "overdue": when.date() < now.date()})
     comms.sort(key=lambda c: (not c["overdue"], c["when"]))
 
-    # ---- priorities
+    # ---- how things are named: a ticket is always "KEY name", a PR always "KEY name · repo#n" (linked)
+    def short(text, n=45):
+        text = re.sub(r"^\s*(\[[^\]]*\]\s*)+", "", text or "").strip()
+        return text if len(text) <= n else text[:n - 1].rstrip() + "…"
+
+    def tk(key, n=45):
+        name = issues.get(key, {}).get("summary")
+        return f"**{key}** {short(name, n)}" if name else f"**{key}**"
+
+    def cap1(text):
+        return text[:1].upper() + text[1:]
+
+    def pr_link(pr):
+        return f"[{pr['repo'].split('-')[0]}#{pr['number']}]({pr['url']})"
+
+    def pr_label(pr, n=45, url=False):
+        key = (pr.get("keys") or [None])[0]
+        head = tk(key, n) if key and key in issues else short(pr["title"], n)
+        # url=True: the plain URL, which any terminal makes clickable
+        return f"{head} · {pr['url']}" if url else f"{head} · {pr_link(pr)}"
+
+    # ---- one list of things to do today, each item once, in priority order
     actions = []
-    for pr in sorted(gh.get("review_requested", []), key=lambda p: (not p["direct"], p["created"])):
-        if not pr["draft"]:
-            actions.append(t["act_review"].format(pr=pr_ref(pr), a=pr["author"]) + f" · «{pr['title'][:60]}» · {pr['url']}")
-    for pr in gh.get("followups", []):
-        if any(n["code"] in ("new_commits", "threads_answered") for n in pr["notes"]):
-            actions.append(t["act_followup"].format(pr=pr_ref(pr), notes="; ".join(code(lang, n) for n in pr["notes"])) + f" · «{pr['title'][:60]}» · {pr['url']}")
     for c in comms:
         if c["overdue"]:
-            actions.append(t["act_comm"].format(who=c["who"], src=c["src"], ask=c["what"]))
-    order = ["answer_threads", "changes_requested", "read_comments", "conflicts", "fix_ci", "ready_to_merge"]
-    mine_todo = [p for p in gh.get("mine", []) if any(x["code"] in order for x in p["todo"])]
-    mine_todo.sort(key=lambda p: min(order.index(x["code"]) for x in p["todo"] if x["code"] in order))
-    for pr in mine_todo:
-        actions.append(t["act_mine"].format(pr=pr_ref(pr), todo="; ".join(code(lang, x) for x in pr["todo"])) + f" · «{pr['title'][:60]}» · {pr['url']}")
-    for r in risk_items:
-        actions.append(t["act_risk"].format(key=r["key"], b=branch, rel=r["release"]))
-    for c in unanswered:
-        actions.append(t["act_jira_comment"].format(key=c["key"], who=c["author"]))
-    for c in comms:
-        if not c["overdue"]:
-            actions.append(t["act_comm"].format(who=c["who"], src=c["src"], ask=c["what"]))
-
-    # ---- output
-    lines.append(f"## ☀️ {t['title']} · {fmt_day(lang, today)}")
-    if phase_text:
-        lines.append(f"**{t['release']}:** {phase_text}")
-    if risk_items:
-        lines.append(f"**{t['risk_title'].format(b=branch)}:**")
-        for r in risk_items:
-            lines.append("- " + t["risk_line"].format(key=r["key"], status=r["status"], b=branch, when=fmt_day(lang, r["when"]), rel=r["release"], mine=f" · {r['pr']}"))
-    for pr in risk_open:
-        lines.append("- " + t["risk_open"].format(pr=pr_ref(pr), b=branch, cut=fmt_day(lang, rel["regression_start"]), v=rel["version"]))
-    if rel and not risk_items and ok["jira"]:
-        lines.append(t["risk_none"].format(b=branch))
-
-    if actions:
-        lines.append(f"\n### {t['first']}")
-        lines += [f"{i}. {a}" for i, a in enumerate(actions[:CAP], 1)]
-
-    pr_lines = []
-    rr = gh.get("review_requested", [])
-    if rr:
-        pr_lines.append(f"**{t['to_review']} ({gh.get('review_requested_total', len(rr))})**")
-        pr_lines += capped(lang, [f"- {pr_ref(p)}{' [draft]' if p['draft'] else ''} {p['title'][:70]} — @{p['author']} · {ago(now, ts(p['created']))} · "
-                                  f"{t['direct'] if p['direct'] else t['team']}{' · ' + t['rereview'] if p['my_last_review'] else ''}" for p in rr])
+            actions.append(t["do_comm"].format(icon="📧" if c["src"] == t["mail"] else "💬", who=c["who"], ago=ago(now, c["when"]), ask=short(c["what"], 110)))
+    for pr in sorted(gh.get("review_requested", []), key=lambda p: (not p["direct"], p["created"])):
+        if not pr["draft"]:
+            actions.append(t["do_review"].format(a=pr["author"], pr=pr_label(pr, url=True), re=t["rereview"] if pr["my_last_review"] else ""))
     fu = gh.get("followups", [])
-    if fu:
-        pr_lines.append(f"**{t['followups']} ({len(fu)})**")
-        pr_lines += capped(lang, [f"- {pr_ref(p)} {p['title'][:70]} — @{p['author']} · {'; '.join(code(lang, n) for n in p['notes'])}" for p in fu])
-    mn = gh.get("mentioned", [])
-    if mn:
-        pr_lines.append(f"**{t['mentioned']} ({len(mn)})**")
-        pr_lines += capped(lang, [f"- {pr_ref(p)} {p['title'][:70]} — @{p['author']}" for p in mn])
+    for pr in fu:
+        if any(n["code"] in ("new_commits", "threads_answered") for n in pr["notes"]):
+            actions.append(t["do_followup"].format(pr=pr_label(pr, url=True), notes=cap1("; ".join(code(lang, n) for n in pr["notes"]))))
+    order = ["answer_threads", "changes_requested", "read_comments", "conflicts", "fix_ci", "no_reviewer", "ready_to_merge"]
     idle_limit = 30
     stale = [p for p in gh.get("mine", []) if ts(p["updated"]) and (now - ts(p["updated"])).days >= idle_limit]
     active = [p for p in gh.get("mine", []) if p not in stale]
-    todo = [p for p in active if p["todo"]]
-    if todo:
-        pr_lines.append(f"**{t['mine']} ({len(todo)})**")
-        pr_lines += capped(lang, [f"- {pr_ref(p)}{' [draft]' if p['draft'] else ''} {p['title'][:60]} · {'; '.join(code(lang, x) for x in p['todo'])}" for p in todo])
-    waiting = len(active) - len(todo)
+    mine_todo = [p for p in active if any(x["code"] in order for x in p["todo"])]
+    mine_todo.sort(key=lambda p: min(order.index(x["code"]) for x in p["todo"] if x["code"] in order))
+    for pr in mine_todo:
+        actions.append(t["do_mine"].format(pr=pr_label(pr, url=True), todo=cap1("; ".join(code(lang, x) for x in pr["todo"]))))
+    for c in unanswered:
+        actions.append(t["do_jira_comment"].format(key=tk(c["key"]), who=c["author"]))
+    for c in comms:
+        if not c["overdue"]:
+            actions.append(t["do_comm"].format(icon="📧" if c["src"] == t["mail"] else "💬", who=c["who"], ago=ago(now, c["when"]), ask=short(c["what"], 110)))
+
+    # ---- things to keep an eye on (nothing to do right now)
+    watch = []
+    if risk_items:
+        watch.append(t["w_untested"].format(b=branch, rel=risk_items[0]["release"]) + "; ".join(tk(r["key"], 35) for r in risk_items))
+    for pr in risk_open:
+        watch.append(t["risk_open"].format(pr=pr_label(pr), b=branch, cut=fmt_day(lang, rel["regression_start"]), v=rel["version"]))
+    waiting = [p for p in active if p not in mine_todo]
     if waiting:
-        pr_lines.append(t["waiting_others"].format(n=waiting))
+        watch.append(t["w_waiting"] + "; ".join(pr_label(p, 35) + (f" ({'; '.join(code(lang, x) for x in p['wait'])})" if p["wait"] else "") for p in waiting[:CAP]))
+    news = [p for p in fu if not any(n["code"] in ("new_commits", "threads_answered") for n in p["notes"])]
+    if news:
+        watch.append(t["w_news"] + "; ".join(f"{pr_label(p, 35)} ({'; '.join(code(lang, n) for n in p['notes'])})" for p in news[:CAP]))
+    mn = gh.get("mentioned", [])
+    if mn:
+        watch.append(t["w_mentioned"] + "; ".join(pr_label(p, 35) for p in mn[:CAP]))
+    moves_story = [p for p in gh.get("merged_org", []) if p.get("affects")]
+    if moves_story:
+        watch.append(t["w_story"] + "; ".join(f"{pr_link(p)} → {p['base']}" for p in moves_story[:CAP]))
+    if forgotten:
+        watch.append(t["w_forgotten"].format(d=30) + ", ".join(f"**{k}**" for k in forgotten[:8]) + (" …" if len(forgotten) > 8 else ""))
     if stale:
-        pr_lines.append(t["stale"].format(d=idle_limit, list=", ".join(pr_ref(p) for p in stale)))
-    moves = [p for p in gh.get("merged_org", []) if p.get("affects")]
-    if moves:
-        pr_lines.append(f"**{t['story_moves']}:** " + "; ".join(f"{pr_ref(p)} → {p['base']} (#{', #'.join(map(str, p['affects']))})" for p in moves[:CAP]))
+        watch.append(t["w_stale"].format(d=idle_limit) + ", ".join(pr_link(p) for p in stale))
     if gh.get("issues"):
-        pr_lines.append(f"**{t['issues_gh']}:** " + ", ".join(pr_ref(i) for i in gh["issues"][:CAP]))
-    if pr_lines:
-        lines.append(f"\n### {t['prs']}")
-        lines += pr_lines
+        watch.append(t["w_issues"] + ", ".join(pr_link(i) for i in gh["issues"][:CAP]))
 
-    if fixes or unanswered or forgotten:
-        lines.append(f"\n### {t['jira']}")
-        if fixes:
-            lines.append(f"**{t['fixes']}**")
-            lines += [f"{g['n']}. {g['text']}" for g in groups]
-        if forgotten:
-            lines.append(t["forgotten"].format(n=len(forgotten), list=", ".join(forgotten[:8]) + (" …" if len(forgotten) > 8 else "")))
-        if unanswered:
-            lines.append(f"**{t['unanswered']}**")
-            lines += capped(lang, [f"- {c['key']} · {c['author']} · {fmt_day(lang, c['created'])}: {c.get('text', '')[:90]}" for c in unanswered])
-
-    if comms:
-        lines.append(f"\n### {t['comms']}")
-        lines += capped(lang, [f"- {'⏰ ' if c['overdue'] else ''}{c['who']} ({c['src']}, {ago(now, c['when'])}) · {c['subject'][:50]}: {c['what']}" for c in comms], 8)
-
+    # ---- output
+    head = [f"## ☀️ {t['title']} · {fmt_day(lang, today)}"]
+    sub = []
+    sprint = jira.get("sprint")
+    if sprint and sprint.get("name"):
+        sub.append(sprint["name"] + (f" ({t['ends']} {fmt_day(lang, sprint['end'])})" if sprint.get("end") else ""))
+    if rel and rel.get("phase") == "sprint":
+        sub.append(t["rel_short"].format(v=rel["version"], cut=fmt_day(lang, rel["regression_start"]), n=rel["workdays_to_cut"]))
+    elif phase_text:
+        sub.append(phase_text)
     if ok["calendar"]:
         events = [e for e in data["calendar"]["events"] if not e["cancelled"] and e["response"] != "declined"
                   and e["show_as"] != "free" and not e.get("all_day")]
         events.sort(key=lambda e: e["start"])
-        daily = re.compile(r"daily|stand.?up|dailies|scrum", re.IGNORECASE)
-        text = " · ".join(f"{ts(e['start']).astimezone(zone).strftime('%H:%M')} {'**' + e['subject'] + '**' if daily.search(e['subject']) else e['subject']}" for e in events)
-        lines.append(f"\n### {t['today']}\n{text or t['no_meetings']}")
+        sub.append("📅 " + (", ".join(f"{ts(e['start']).astimezone(zone).strftime('%H:%M')} {e['subject']}" for e in events) or t["no_meetings"]))
+    lines += head + ([" · ".join(sub)] if sub else [])
 
-    cov = []
-    cov.append(t["cov_gh"].format(a=len(rr), b=len(fu), c=len(gh.get("mine", []))))
-    cov.append(f"local ✓ {len(act)}")
-    for s in COLLECTED:
-        d = data[s]
-        if d.get("status") == "ok":
-            n = len(d.get("items") or d.get("issues") or d.get("events") or [])
-            cov.append(f"{s} ✓ {n} ({d['pages']}p{', ' + t['capped'] + ': ' + ', '.join(d['capped']) if d.get('capped') else ''})")
-        else:
-            cov.append(f"{s} ⚠ {t['unavailable']}")
-    lines.append(f"\n_{t['coverage']}: {' · '.join(cov)}_")
+    lines.append(f"\n### {t['first']}")
+    if actions:
+        lines += [f"{i}. {a}" for i, a in enumerate(actions[:10], 1)]
+        if len(actions) > 10:
+            lines.append(t["more"].format(n=len(actions) - 10))
+    else:
+        lines.append(t["nothing"])
+
+    if watch:
+        lines.append(f"\n### {t['watch']}")
+        lines += [f"- {w}" for w in watch]
+
+    if groups:
+        lines.append(f"\n### {t['fixes']}")
+        for g in groups:
+            if g["fixes"][0]["kind"] == "transition" and g["fixes"][0].get("target"):
+                lines.append(f"{g['n']}. → **{g['fixes'][0]['target']}**: " + "; ".join(tk(f["key"], 35) for f in g["fixes"]))
+            else:
+                key = g["fixes"][0]["key"]
+                lines.append(f"{g['n']}. " + g["text"].replace(key, tk(key, 35), 1))
+
+    problems_cov = []
+    for s_ in COLLECTED:
+        d = data[s_]
+        if d.get("status") != "ok":
+            problems_cov.append(f"{t['src_' + s_]} ⚠ {t['unavailable']}")
+        elif d.get("capped"):
+            problems_cov.append(f"{t['src_' + s_]} ⚠ {t['capped']}")
+    lines.append(f"\n_{t['coverage']}: " + (" · ".join(problems_cov) if problems_cov else t["all_ok"]) + "_")
+    rr = gh.get("review_requested", [])
     print("\n".join(lines))
 
     # ---- facts for the daily script
