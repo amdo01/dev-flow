@@ -9,7 +9,7 @@ These are Claude skills, so they work the same on macOS, Linux and Windows and u
 | Command | What it does |
 |---|---|
 | `/dev-flow:new-subtask ABC-123` | Creates the ticket's branch with the name Jira suggests, in a new worktree, installs dependencies and opens a Claude session that plans it. A sub-task gets a `feature/` branch from its story's branch, which is created from develop if missing. A story gets a `story/` branch from develop. |
-| `/dev-flow:good-morning` | Morning summary. With a work setup: reviews requested, follow-ups, mentions and your PRs across the whole GitHub organization, the release calendar and your work in develop that isn't tested yet, Jira board checks with proposed fixes, pending and overdue mail and Teams, today's meetings, and a script for the daily scrum. Otherwise: the current repo's PRs and what landed in the last 24 h |
+| `/dev-flow:good-morning` | Morning secretary. With a work setup: what you left pending (PRs by you and your `github.team`, your issues on the `jira.board` projects with board warnings, Teams messages addressed to you and unanswered since the previous workday, unread mail from real people this week), today's meetings, the release calendar, and a script for the daily scrum (yesterday, blockers, today). Otherwise: the current repo's PRs and what landed in the last 24 h |
 | `/dev-flow:review-pr [n]` | Picks a PR and reviews it |
 | `/dev-flow:close-pr [branch]` | Removes a merged PR's worktree, Herdr space and local branch |
 | `/dev-flow:good-bye [days]` | Fills pending Jira worklogs from git, GitHub, your calendar and Teams, and gives you the time sheet for your HR tool |
@@ -39,8 +39,9 @@ To update, run `git pull`, then `claude plugin marketplace update dev-flow` and 
 ```json
 {
   "timezone": "Europe/Berlin",
-  "jira": { "site": "acme.atlassian.net", "projects": ["ABC", "XYZ"] },
-  "github": { "owner": "acme" },
+  "jira": { "site": "acme.atlassian.net", "projects": ["ABC", "XYZ"], "board": ["ABC"] },
+  "github": { "owner": "acme", "team": ["teammate1", "teammate2"] },
+  "mail": { "ignore": ["noreply", "notifications@github.com", "datadog"] },
   "repos": ["~/code/acme"],
   "worklog": {
     "meetings": "ABC-1", "admin": "ABC-1", "training": "ABC-2", "releases": "ABC-3",
@@ -55,6 +56,8 @@ To update, run `git pull`, then `claude plugin marketplace update dev-flow` and 
   }
 }
 ```
+
+`jira.board` limits good-morning to your squad's projects (default: all of `jira.projects`), `github.team` to PRs by you and those logins (default: the whole organization), and `mail.ignore` lists sender fragments that are never a person.
 
 `python3 scripts/config.py` prints the merged result.
 

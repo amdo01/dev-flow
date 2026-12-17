@@ -1,14 +1,16 @@
 ---
 name: good-morning
-description: 'Trigger: good morning, start the day, what PRs do I have, what is pending, prepare my daily. Morning summary. With a work setup (github.owner plus the Jira or Microsoft 365 connector) it covers the whole GitHub organization (reviews requested, follow-ups, mentions, your PRs and what each needs), the release calendar and what of yours is in develop untested, checks your Jira board is up to date, lists pending and overdue mail and Teams conversations and today''s meetings, and drafts your script for the daily scrum. Otherwise it summarises the PRs and changes of the current repo.'
+description: 'Trigger: good morning, start the day, what is pending, prepare my daily. Morning secretary: what you left pending (your and your team''s PRs, your Jira board, unanswered Teams, unread mail from people) and a script for the daily scrum; repo PRs only without a work setup.'
 allowed-tools: Bash(python3 *), Bash(python *), Bash(git *), Bash(gh *)
 metadata:
-  version: '3.0'
+  version: '4.0'
 ---
 
 # Activation Contract
 
-Load when the user runs `/dev-flow:good-morning` or asks how their day starts: PRs to review, what is pending, what changed, or help with the daily. Answer in the user's language.
+Load when the user runs `/dev-flow:good-morning` or asks how their day starts: what is pending, PRs to review, or help with the daily. Answer in the user's language.
+
+The goal is a morning secretary: "yesterday / this week / this sprint you left this pending", short, then the daily script. Scope comes from the config: `github.team` (only PRs by you and these logins), `jira.board` (only these projects, only your issues), `mail.ignore` (senders that are never people).
 
 # Mode
 
@@ -19,10 +21,10 @@ Run `<plugin>/scripts/config.py` first (`<plugin>` is two folders above this ski
 
 # Hard Rules
 
-- The script `morning_report.py` decides what goes in the summary: which items are pending, the Jira fixes, the release risk, the priorities, the caps. Do not add, drop, reorder or reword its items, and do not compute any of that yourself.
-- Never write a source file (`jira.json`, `mail.json`, `teams.json`, `calendar.json`) with made-up or partial data. The only file you may write yourself is an `unavailable` one, for a connector this session doesn't have.
+- The script `morning_report.py` decides what goes in the summary: which items are pending, the Jira board warnings, the release risk, the priorities, the caps. Do not add, drop, reorder or reword its items, and do not compute any of that yourself.
+- Never write a source file (`jira.json`, `mail.json`, `teams.json`, `calendar.json`) with made-up data. Partial data is allowed only as the schemas say (page caps, listed in `capped`). The only file you may write yourself is an `unavailable` one, for a connector this session doesn't have.
 - GitHub, mail, Teams and calendar are read-only: never comment, approve, merge, push, reply, send or mark anything.
-- Jira: change nothing before the user approves fixes by number (step 5).
+- Jira is read-only too: the board warnings are for the user to check, never applied by you.
 
 # Paths
 
@@ -38,9 +40,11 @@ Run `<report> init` (about 30 s). It writes today's folder with GitHub (`github_
 
 ## 2. Collect the four sources, in parallel
 
-Launch one subagent per source in a single message: **jira**, **mail**, and **teams + calendar** (one subagent for both). Give each exactly this, with nothing added about what to look for:
+Launch three subagents in a single message: **jira**, **mail**, and **teams + calendar** (one subagent for both). Use `subagent_type: "general-purpose"` and `model: "sonnet"` for all three: collecting is mechanical and the page caps keep it small. Give each exactly this, with nothing added about what to look for:
 
-> Run `<report> schema <source>` and follow its instructions exactly, read-only. The inputs are in `<folder>/context.json`. The user's language is `<language>`. Write the file with the Write tool, then run `<report> check` and fix every problem it lists for your source. Reply with one line per source: item count, pages read, anything that failed.
+> Run `<report> schema <source>` (for teams + calendar: `<report> schema teams calendar`) and follow its instructions exactly, read-only. Do it yourself: never launch subagents. The schema already prints the inputs and the tools to load. The user's language is `<language>`. Write the file with the Write tool, then run `<report> check` and fix every problem it lists for your source. Reply with one line per source: item count, pages read, capped searches, anything that failed.
+
+While they run, wait: don't poll, read their files or start other work. The schemas cap every search (Teams: previous workday only, 4 pages per search; mail: this week in brief form, then at most 12 small lookups for read status), so a run should stay around 40 connector calls in total.
 
 If this session has no Atlassian connector, write `<folder>/jira.json` yourself as `{"source": "jira", "status": "unavailable", "reason": "no Atlassian connector"}` instead of launching that subagent. The same for mail, teams and calendar without the Microsoft 365 connector.
 
@@ -48,36 +52,23 @@ If this session has no Atlassian connector, write `<folder>/jira.json` yourself 
 
 Run `<report> render --lang <es|en>` (the user's language; `en` for any other).
 
-- If it prints `NOT READY`, send each listed problem back to the subagent of that source (SendMessage) and render again. After two failed rounds for a source, write it as `unavailable` with the reason and render again. Never skip this loop.
-- It also writes `fixes.json` with the numbered Jira fixes.
+- If it prints `NOT READY`, send each listed problem back to the subagent of that source (SendMessage) and render again. After one failed round for a source, write it as `unavailable` with the reason and render again. Never skip this loop, and never collect a source again from scratch.
 
 ## 4. Answer
 
 1. Print everything the render printed **above** the `<!--` line, exactly as it is.
 2. Add **the daily script** (below), written only from the facts **below** the `<!--` line. Never show those facts as they are.
-3. End with one question: which Jira fixes to apply (by number, or none), and whether to start a review (`/dev-flow:review-pr <n>`).
+3. If there are PRs to review, end with one line offering `/dev-flow:review-pr <n>`. No other question.
 
 ### Daily script
 
-What the user will say at the daily scrum, in their language, following Scrum: for the team, not a report for a manager. 4–6 short bullets, under a minute:
+What the user will say at the daily scrum, in their language, for the team, under a minute. Exactly three blocks, 1–3 short bullets each:
 
-- **Sprint goal** (one line, if the facts have one) and the release phase if the cut is close.
-- **Yesterday:** what moved the sprint forward, by ticket, from `yesterday`. Group small things; skip meetings and reviews unless they unblocked someone.
-- **Today:** finish before starting (*stop starting, start finishing*): the `first things`, then the `in progress` ticket closest to done.
-- **Impediments / I need:** from `possible impediments`, naming who could help. "None" if empty.
-- **After the daily:** topics for a longer talk with someone specific, if any.
+- **Ayer / Yesterday:** what moved forward, by ticket, from `yesterday`. Group small things; reviews only if they unblocked someone.
+- **Bloqueos / Blockers:** from `possible impediments`, naming who could help. "Ninguno" / "None" if empty.
+- **Hoy / Today:** finish before starting: the `first things`, then the `in progress` ticket closest to done.
 
 Mark with `(?)` anything the facts don't confirm.
-
-## 5. Apply Jira fixes (only the approved numbers)
-
-Read `<folder>/fixes.json`. For each approved number:
-
-- `transition`: get the issue's transitions (find the operation with `discover`), pick the one that leads to `target`, and run `transitionJiraIssue`. If no transition leads there, say so; don't pick another.
-- `assign`, `estimate`: `editJiraIssue` (assignee = the accountId in `jira.json`; for the estimate, ask the user the new remaining time first).
-- `ask`, `raise`: these are prompts for the user, not Jira changes. If they want a comment, show its text first, then `addOrEditJiraIssueComment`.
-
-Report one line per fix, with any failure verbatim.
 
 # Repo mode
 

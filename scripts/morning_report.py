@@ -167,6 +167,10 @@ def run_init(args):
     today = now.date()
     out = folder(today)
     os.makedirs(out, exist_ok=True)
+    # every run starts clean: never render with sources from an earlier run
+    for name in [f"{s}.json" for s in SOURCES] + ["activity.txt", "context.json", "fixes.json"]:
+        if os.path.isfile(os.path.join(out, name)):
+            os.remove(os.path.join(out, name))
     since = workday_start(cfg, zone, 1)
     lookback = workday_start(cfg, zone, 5)
     activity_from = workday_start(cfg, zone, 3).date()
@@ -195,12 +199,15 @@ def run_init(args):
         for pr in g.get("mine", []) + g.get("my_merged", []):
             keys += pr["keys"][:1]
     keys += [k for k, t in tickets.items() if not t["review_only"]]
-    keys = sorted(set(keys))
+    jcfg = cfg.get("jira") or {}
+    board = jcfg.get("board") or jcfg.get("projects") or []
+    keys = sorted(k for k in set(keys) if not board or k.split("-")[0] in board)
     context = {
         "today": today.isoformat(), "now": now.isoformat(), "timezone": cfg.get("timezone"),
         "since": since.isoformat(), "lookback": lookback.isoformat(),
         "previous_workday": since.date().isoformat(), "activity_from": activity_from.isoformat(),
-        "jira_site": (cfg.get("jira") or {}).get("site"), "jira_projects": (cfg.get("jira") or {}).get("projects") or [],
+        "jira_site": jcfg.get("site"), "jira_board": board,
+        "mail_ignore": (cfg.get("mail") or {}).get("ignore") or [],
         "jira_keys": keys, "release": release_phase(cfg, today),
     }
     with open(os.path.join(out, "context.json"), "w", encoding="utf-8") as f:
@@ -224,12 +231,11 @@ def run_init(args):
 
 SCHEMAS = {
 "jira": """Collect Jira for the morning summary. Read-only: change nothing.
-Inputs (from context.json in the folder): jira_site, jira_projects, jira_keys, since, timezone.
 
 1. cloudId: getAccessibleAtlassianResources (the one for jira_site). accountId: atlassianUserInfo.
-2. Board: searchJiraIssuesUsingJql, view "evidence", maxResults 100, paging with nextPageToken until isLast:
-   assignee = currentUser() AND (sprint in openSprints() OR statusCategory = "In Progress") AND project in (<jira_projects>)
-   (drop the project clause when jira_projects is empty). Fields: summary,status,issuetype,parent,updated,duedate,
+2. Board: searchJiraIssuesUsingJql, view "compact" with the fields below, maxResults 100, paging with nextPageToken until isLast:
+   assignee = currentUser() AND (sprint in openSprints() OR statusCategory = "In Progress") AND project in (<jira_board>)
+   (drop the project clause when jira_board is empty). Fields: summary,status,issuetype,parent,updated,duedate,
    timetracking,timeoriginalestimate,timeestimate,timespent,subtasks,assignee. Seconds come from timetracking
    (originalEstimateSeconds, remainingEstimateSeconds, timeSpentSeconds) when the time* fields are missing.
    in_sprint: true for the issues the same search returns with only `sprint in openSprints()`.
@@ -237,9 +243,13 @@ Inputs (from context.json in the folder): jira_site, jira_projects, jira_keys, s
 4. Parents: the same fields for the parent of every issue from steps 2–3 that is not already in the list.
 5. Comments: searchJiraIssuesUsingJql with
    (assignee = currentUser() OR reporter = currentUser() OR watcher = currentUser()) AND updated >= "<since date>"
-   then listJiraIssueComments for each of those issues. Keep comments created at or after `since`.
-6. Sprint: find the board's active sprint with discover (e.g. "active sprint of a board"; the board from the
-   project of the board issues) and keep its name, goal and end date. If no operation gives it, sprint: null.
+   AND project in (<jira_board>)
+   (orderBy updated DESC, maxResults 15: at most 15 issues), then listJiraIssueComments (orderBy "-created",
+   maxResults 10) for each of those issues, all in parallel.
+   Keep comments created at or after `since`.
+6. Sprint: executeRead "listJiraBoards" (inputs projectKeyOrId = the project of most board issues), then
+   executeRead "listJiraBoardSprints" (boardId, state "active"). Keep name, goal and end date. No discover call.
+   If either fails, sprint: null.
 7. When a response is large, it is saved to a file: extract the fields with jq or python, don't read it whole.
 Write <folder>/jira.json with the Write tool:
 {
@@ -259,39 +269,43 @@ while I'm the assignee), and not from someone else it mentions. answered: a late
 page of every search was read. If the Atlassian connector is missing write
 {"source": "jira", "status": "unavailable", "reason": "..."}.""",
 
-"mail": """Collect Outlook mail waiting for the user. Read-only: never send, move or mark anything.
-Inputs (from context.json): lookback, since, timezone. Get the user's email with get_me.
+"mail": """Collect mail from real people that the user hasn't read this week. Read-only: never send, open, move or mark.
+Get the user's email with get_me.
 
-1. Received: outlook_email_search with recipient = <my email>, afterDateTime = <lookback>, limit 25, offset 0,
-   then every page while the response has nextOffset.
-2. Sent: outlook_email_search with sender = <my email>, the same afterDateTime, every page.
-3. Flagged: outlook_email_search with flagStatus "flagged", every page (any date).
-4. Group received mail by conversation (subject without RE:/FW:/RV: prefixes, plus the people). For each
-   conversation keep only its latest received message. last_from_me: I sent a message in that conversation
-   after it. automated: newsletters, notifications, no-reply senders, Jira, GitHub, CI, calendar invites
-   and replies to invites. expects_reply: the latest message asks me something, requests an action from me,
-   has me in To (not only CC) with a question, or names me.
-Write <folder>/mail.json:
+1. In one turn, in parallel:
+   a. outlook_email_search with recipient = <my email>, afterDateTime = <lookback>, brief true, limit 25,
+      every page while nextOffset, at most 8 pages. Brief results have only sender, subject and date.
+   b. outlook_email_search with flagStatus "flagged", brief true, 1 page.
+2. People: drop every message whose sender address or name contains any of mail_ignore (case-insensitive), is
+   my own address, or is clearly automated (notifications, alerts, reports, invites, newsletters, tools).
+   What is left are the candidate senders.
+3. Read status: for each candidate sender (at most 12, the most recent first), in parallel in one turn:
+   outlook_email_search with sender = <their address>, recipient = <my email>, afterDateTime = <lookback>, limit 5
+   (full results: they carry isRead and a summary). Never call read_resource.
+Write <folder>/mail.json with one item per unread message from those people, plus every flagged message:
 {
   "source": "mail", "status": "ok", "complete": true, "pages": <pages read>, "me": "<email>",
-  "items": [ {"received": "ISO datetime with offset", "from": "Name", "subject": "...",
-              "automated": false, "last_from_me": false, "flagged": false, "expects_reply": true,
-              "ask": "what they want from me, in a few words, in the user's language"} ]
+  "items": [ {"received": "ISO datetime with offset", "from": "Name", "subject": "...", "unread": true,
+              "flagged": false, "ask": "what they want from me, in a few words, in the user's language"} ]
 }
-One item per conversation (automated ones included, marked). complete: true only after every page.
+Leave out read messages that aren't flagged. No items is a valid answer.
 If the Microsoft 365 connector is missing: {"source": "mail", "status": "unavailable", "reason": "..."}.""",
 
 "teams": """Collect Teams conversations waiting for the user. Read-only: never send anything.
-Inputs (from context.json): lookback, since, timezone. Get the user's email and name with get_me.
+Get the user's email and name with get_me.
 
-1. To me: chat_message_search with query "*", recipient = <my email>, afterDateTime = <lookback>, limit 25,
-   offset 0, then every page while the response has nextOffset.
-2. From me: the same with sender = <my email> instead of recipient, every page.
-3. Channel mentions: chat_message_search with query = "\"<my full display name>\"" (in double quotes, as a mention
-   renders it), afterDateTime = <lookback>, every page. Keep only channel posts from it (steps 1-2 cover chats).
+Window: <since> (the previous workday). Teams is high-volume: never search further back, never search by
+the user's name (it matches nearly every message), and never use any other query than these two.
+Make calls 1 and 2 in parallel, in one turn, and keep paging both together.
+1. To me: chat_message_search with query "*", recipient = <my email>, afterDateTime = <since>, limit 25,
+   offset 0, then the next page while the response has nextOffset, at most 4 pages.
+2. From me: the same with sender = <my email> instead of recipient, at most 4 pages.
+3. Channel posts are not covered (recipient excludes them); GitHub and Jira cover mentions there.
 4. A message's real time is its id (epoch milliseconds), not createdDateTime. Convert it to the timezone.
 5. Group by conversation (chat or channel thread). For each one: who wrote last and when, whether that was me,
-   whether it mentions me, and whether its last messages from others ask me something or wait for me.
+   whether it mentions me, and expects_reply: someone else addressed me (a question or request to me, a mention,
+   or anything in a 1:1 that calls for an answer) and I wrote nothing after it. Greetings, thanks, FYIs and
+   group chatter that isn't addressed to me are false.
 Write <folder>/teams.json:
 {
   "source": "teams", "status": "ok", "complete": true, "pages": <pages read>,
@@ -299,11 +313,10 @@ Write <folder>/teams.json:
               "last_from": "Name", "last_from_me": false, "mentions_me": false, "expects_reply": true,
               "ask": "what they want from me, in a few words, in the user's language"} ]
 }
-One item per conversation with activity in the window. complete: true only after every page.
+One item per conversation with activity in the window.
 If the Microsoft 365 connector is missing: {"source": "teams", "status": "unavailable", "reason": "..."}.""",
 
 "calendar": """Collect today's calendar. Read-only.
-Inputs (from context.json): today, timezone.
 
 1. outlook_calendar_search with query "*", afterDateTime = <today> 00:00, beforeDateTime = <today> 23:59,
    order "oldest", limit 25, every page while the response has nextOffset.
@@ -318,11 +331,37 @@ Include every event as it comes (the script filters). Convert times to the timez
 If the Microsoft 365 connector is missing: {"source": "calendar", "status": "unavailable", "reason": "..."}.""",
 }
 
+ATL, M365 = "mcp__claude_ai_Atlassian_MCP__", "mcp__claude_ai_Microsoft_365__"
+TOOLS = {
+    "jira": [ATL + n for n in ("getAccessibleAtlassianResources", "atlassianUserInfo", "searchJiraIssuesUsingJql",
+                               "listJiraIssueComments", "executeRead")],
+    "mail": [M365 + n for n in ("get_me", "outlook_email_search")],
+    "teams": [M365 + n for n in ("get_me", "chat_message_search")],
+    "calendar": [M365 + "outlook_calendar_search"],
+}
+INPUTS = {
+    "jira": ["jira_site", "jira_board", "jira_keys", "since", "timezone"],
+    "mail": ["lookback", "timezone", "mail_ignore"],
+    "teams": ["since", "timezone"],
+    "calendar": ["today", "timezone"],
+}
+
+COMMON = """
+Rules for every source (they keep the run cheap; follow them exactly):
+- Do the work yourself. Never launch subagents or agents.
+- Load all the tools you need with one ToolSearch call, and read context.json once.
+- Independent calls go in parallel in the same turn: fewer turns, less context re-read.
+- Page caps are hard limits. If a search still has nextOffset at its cap, stop, keep what you have and add
+  its name (e.g. "to_me", "received") to "capped": [...] in the file. complete is then still true: it means
+  every page up to the caps was read.
+- Don't re-read or quote large results; keep only the fields the file needs.
+- Write the file once, as compact JSON (one line, no indentation), leaving out optional fields that are null
+  or empty. Then run check once and fix only what it lists."""
+
 REQUIRED = {
     "jira": {"issues": {"key": str, "summary": str, "status": str, "status_category": str, "assignee_me": bool, "updated": str},
              "comments": {"key": str, "author": str, "created": str, "by_me": bool, "addressed_to_me": bool, "answered": bool}},
-    "mail": {"items": {"received": str, "from": str, "subject": str, "automated": bool, "last_from_me": bool,
-                       "flagged": bool, "expects_reply": bool, "ask": str}},
+    "mail": {"items": {"received": str, "from": str, "subject": str, "unread": bool, "flagged": bool, "ask": str}},
     "teams": {"items": {"chat": str, "kind": str, "last_at": str, "last_from": str, "last_from_me": bool,
                         "mentions_me": bool, "expects_reply": bool, "ask": str}},
     "calendar": {"events": {"start": str, "end": str, "subject": str, "cancelled": bool, "response": str, "show_as": str}},
@@ -330,11 +369,23 @@ REQUIRED = {
 
 
 def run_schema(args):
-    if not args or args[0] not in SCHEMAS:
-        sys.exit(f"usage: morning_report.py schema {'|'.join(SCHEMAS)}")
+    srcs = [a for a in args if a in SCHEMAS]
+    if not srcs:
+        sys.exit(f"usage: morning_report.py schema {'|'.join(SCHEMAS)} [more sources]")
     cfg, zone = cfg_and_zone()
-    print(f"Folder: {folder(dt.datetime.now(zone).date())}\n")
-    print(SCHEMAS[args[0]])
+    out = folder(dt.datetime.now(zone).date())
+    print(f"Folder: {out}")
+    ctx_path = os.path.join(out, "context.json")
+    ctx = load(ctx_path) if os.path.isfile(ctx_path) else {}
+    names = sorted({n for s in srcs for n in TOOLS[s]})
+    print(f"Tools (load them all with this one ToolSearch query): select:{','.join(names)}")
+    print("Inputs (already read from context.json for you; don't read it again):")
+    for k in sorted({k for s in srcs for k in INPUTS[s]}):
+        v = ctx.get(k)
+        print(f"  {k}: {', '.join(v) if isinstance(v, list) else v}")
+    for s in srcs:
+        print(f"\n===== {s}\n{SCHEMAS[s]}")
+    print(COMMON)
 
 
 # ---------------------------------------------------------------- check
@@ -365,7 +416,9 @@ def validate(out):
         if d.get("status") != "ok":
             problems.append(f"{src}: status must be ok or unavailable")
         if d.get("complete") is not True:
-            problems.append(f"{src}: complete is not true: read every page, then set it")
+            problems.append(f"{src}: complete is not true: read every page up to the caps, then set it")
+        if "capped" in d and not isinstance(d["capped"], list):
+            problems.append(f"{src}: capped must be a list of the searches that hit their page cap")
         if not isinstance(d.get("pages"), int) or d["pages"] < 1:
             problems.append(f"{src}: pages must be the number of pages read (>= 1)")
         for field, shape in REQUIRED[src].items():
@@ -405,10 +458,10 @@ L = {
 "es": {
     "title": "Buenos días", "first": "Lo primero", "prs": "PRs", "to_review": "Para revisar", "followups": "Seguimiento",
     "mine": "Tuyas con tareas", "waiting_others": "{n} más tuyas esperando a otros", "stale": "Paradas {d}+ días: {list} (¿cerrar o retomar?)",
-    "mentioned": "Te mencionan", "story_moves": "Mergeado en tus ramas story", "jira": "Jira", "fixes": "Arreglos propuestos",
+    "mentioned": "Te mencionan", "story_moves": "Mergeado en tus ramas story", "jira": "Jira", "fixes": "Avisos del tablero (revísalos tú en Jira)",
     "unanswered": "Comentarios sin responder", "comms": "Correo y Teams", "today": "Hoy", "no_meetings": "sin reuniones",
     "release": "Release", "coverage": "Cobertura", "more": "+{n} más", "direct": "directa", "team": "vía equipo",
-    "rereview": "re-revisión", "old": "{a}", "overdue": "atrasado", "new": "nuevo", "unavailable": "no disponible",
+    "rereview": "re-revisión", "old": "{a}", "overdue": "atrasado", "new": "nuevo", "unavailable": "no disponible", "capped": "recortado",
     "mail": "correo", "teams_l": "Teams", "issues_gh": "Issues de GitHub asignadas",
     "phase_sprint": "{v}: corte de {b} el {cut} (en {n} días laborables) · regresión {rs}–{re} · despliegue {dep}",
     "phase_regression": "{v} en regresión hasta el {re} (despliegue {dep}). Lo que entre ahora en {b} va a la siguiente release",
@@ -444,10 +497,10 @@ L = {
 "en": {
     "title": "Good morning", "first": "First things", "prs": "PRs", "to_review": "To review", "followups": "Follow-ups",
     "mine": "Yours with something to do", "waiting_others": "{n} more of yours waiting on others", "stale": "Idle {d}+ days: {list} (close or revive?)",
-    "mentioned": "Mentioning you", "story_moves": "Merged into your story branches", "jira": "Jira", "fixes": "Proposed fixes",
+    "mentioned": "Mentioning you", "story_moves": "Merged into your story branches", "jira": "Jira", "fixes": "Board warnings (check them in Jira)",
     "unanswered": "Unanswered comments", "comms": "Mail and Teams", "today": "Today", "no_meetings": "no meetings",
     "release": "Release", "coverage": "Coverage", "more": "+{n} more", "direct": "direct", "team": "via team",
-    "rereview": "re-review", "old": "{a}", "overdue": "overdue", "new": "new", "unavailable": "unavailable",
+    "rereview": "re-review", "old": "{a}", "overdue": "overdue", "new": "new", "unavailable": "unavailable", "capped": "capped",
     "mail": "mail", "teams_l": "Teams", "issues_gh": "GitHub issues assigned",
     "phase_sprint": "{v}: {b} is cut on {cut} (in {n} workdays) · regression {rs}–{re} · deploy {dep}",
     "phase_regression": "{v} in regression until {re} (deploy {dep}). What reaches {b} now goes to the next release",
@@ -674,7 +727,7 @@ def run_render(args):
     comms = []
     if ok["mail"]:
         for m in data["mail"]["items"]:
-            if m["flagged"] or (not m["automated"] and not m["last_from_me"] and m["expects_reply"]):
+            if m["flagged"] or m["unread"]:
                 when = ts(m["received"])
                 comms.append({"src": t["mail"], "who": m["from"], "what": m["ask"] or m["subject"], "subject": m["subject"],
                               "when": when, "overdue": when < since})
@@ -683,7 +736,7 @@ def run_render(args):
             if not c["last_from_me"] and c["expects_reply"]:
                 when = ts(c["last_at"])
                 comms.append({"src": t["teams_l"], "who": c["last_from"], "what": c["ask"], "subject": c["chat"],
-                              "when": when, "overdue": when < since})
+                              "when": when, "overdue": when.date() < now.date()})
     comms.sort(key=lambda c: (not c["overdue"], c["when"]))
 
     # ---- priorities
@@ -766,7 +819,7 @@ def run_render(args):
         lines.append(f"\n### {t['jira']}")
         if fixes:
             lines.append(f"**{t['fixes']}**")
-            lines += capped(lang, [f"{f['n']}. {f['text']}" for f in fixes], 10)
+            lines += capped(lang, [f"- {f['text']}" for f in fixes], 10)
         if forgotten:
             lines.append(t["forgotten"].format(n=len(forgotten), list=", ".join(forgotten[:8]) + (" …" if len(forgotten) > 8 else "")))
         if unanswered:
@@ -792,7 +845,7 @@ def run_render(args):
         d = data[s]
         if d.get("status") == "ok":
             n = len(d.get("items") or d.get("issues") or d.get("events") or [])
-            cov.append(f"{s} ✓ {n} ({d['pages']}p)")
+            cov.append(f"{s} ✓ {n} ({d['pages']}p{', ' + t['capped'] + ': ' + ', '.join(d['capped']) if d.get('capped') else ''})")
         else:
             cov.append(f"{s} ⚠ {t['unavailable']}")
     lines.append(f"\n_{t['coverage']}: {' · '.join(cov)}_")

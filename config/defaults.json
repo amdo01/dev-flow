@@ -3,10 +3,12 @@
   "jira": {
     "site": null,
     "projects": [],
-    "flow": {}
+    "flow": {},
+    "board": []
   },
   "github": {
-    "owner": null
+    "owner": null,
+    "team": []
   },
   "repos": [],
   "worktrees": null,
@@ -43,5 +45,27 @@
   "releases": {
     "branch": "develop",
     "calendar": []
+  },
+  "mail": {
+    "ignore": [
+      "noreply",
+      "no-reply",
+      "donotreply",
+      "do-not-reply",
+      "notifications@github.com",
+      "github.com",
+      "atlassian.net",
+      "datadoghq",
+      "datadog",
+      "mongodb",
+      "anthropic",
+      "claude",
+      "microsoft.com",
+      "teams.mail",
+      "calendar",
+      "newsletter",
+      "mailer",
+      "notification"
+    ]
   }
 }

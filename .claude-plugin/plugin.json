@@ -1,6 +1,6 @@
 {
   "name": "dev-flow",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Development workflow: start Jira subtasks with their branch and worktree, morning summary, review and close PRs, end-of-day worklogs",
   "author": {
     "name": "dev-flow"

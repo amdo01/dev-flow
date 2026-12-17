@@ -14,6 +14,9 @@ from the config), for the morning summary:
   my_merged         my PRs merged in the last 30 days (for the Jira checks)
   issues            open issues assigned to me
 
+With github.team set (logins), only PRs and issues authored by me or by the team count:
+reviews, follow-ups, mentions and merges of everyone else in the org are left out.
+
 Prints them as text, or writes them as JSON with --json. --since defaults to the start
 of the previous workday (config workday and timezone). Needs gh logged in."""
 import datetime as dt, json, os, re, subprocess, sys
@@ -179,9 +182,15 @@ def collect(cfg, owner, since):
     month = (now - dt.timedelta(days=30)).strftime("%Y-%m-%d")
     base = f"org:{owner} archived:false"
     out = {"owner": owner, "me": me, "since": since.isoformat(), "generated": now.isoformat()}
+    team = set((cfg.get("github") or {}).get("team") or [])
+    out["team"] = sorted(team)
+
+    def ours(nodes):
+        return nodes if not team else [n for n in nodes if login_of(n) in team | {me}]
 
     requested, total = search(f"{base} is:pr is:open review-requested:{me} sort:created-asc")
-    out["review_requested_total"] = total
+    requested = ours(requested)
+    out["review_requested_total"] = len(requested) if team else total
     out["review_requested"] = []
     seen = set()
     for pr in requested:
@@ -198,7 +207,7 @@ def collect(cfg, owner, since):
 
     follow, _ = search(f"{base} is:pr is:open involves:{me} -author:{me} sort:updated-desc", 50)
     out["followups"] = []
-    for pr in follow:
+    for pr in ours(follow):
         if pr["url"] in seen:
             continue
         mine = my_last_review(pr, me)
@@ -227,7 +236,7 @@ def collect(cfg, owner, since):
             out["followups"].append(rec)
 
     mentioned, _ = search(f"{base} is:open mentions:{me} -author:{me} updated:>={day} sort:updated-desc", 30)
-    out["mentioned"] = [base_record(n, regex) for n in mentioned if n["url"] not in seen]
+    out["mentioned"] = [base_record(n, regex) for n in ours(mentioned) if n["url"] not in seen]
 
     mine_prs, total = search(f"{base} is:pr is:open author:{me} sort:created-asc")
     out["mine_total"] = total
@@ -272,7 +281,8 @@ def collect(cfg, owner, since):
         for ref in (pr["base"], pr["head"]):
             mine_refs.setdefault((pr["repo"], ref), []).append(pr["number"])
     merged, total = search(f"org:{owner} is:pr is:merged merged:>={day} sort:updated-desc", 50, LIGHT_FIELDS)
-    out["merged_org_total"] = total
+    merged = ours(merged)
+    out["merged_org_total"] = len(merged) if team else total
     out["merged_org"] = []
     for pr in merged:
         rec = base_record(pr, regex)
