@@ -238,9 +238,11 @@ SCHEMAS = {
    (drop the project clause when jira_board is empty). Fields: summary,status,issuetype,parent,updated,duedate,
    timetracking,timeoriginalestimate,timeestimate,timespent,subtasks,assignee. Seconds come from timetracking
    (originalEstimateSeconds, remainingEstimateSeconds, timeSpentSeconds) when the time* fields are missing.
-   in_sprint: true for the issues the same search returns with only `sprint in openSprints()`.
-3. Extra keys: the same search with key in (<jira_keys>) for every key not returned in step 2 (in batches of 50).
-4. Parents: the same fields for the parent of every issue from steps 2–3 that is not already in the list.
+   In the same turn, also run the sprint search: assignee = currentUser() AND sprint in openSprints()
+   AND project in (<jira_board>), fields ["status"] only. in_sprint is true exactly for the keys it returns.
+   In the same turn too, step 3 (it doesn't depend on step 2: drop duplicates afterwards).
+3. Extra keys: the same search as step 2 with key in (<jira_keys>) instead of the assignee/sprint clause.
+4. Parents: one search key in (...) with the same fields, for the parents of steps 2–3 not already in the list.
 5. Comments: searchJiraIssuesUsingJql with
    (assignee = currentUser() OR reporter = currentUser() OR watcher = currentUser()) AND updated >= "<since date>"
    AND project in (<jira_board>)
@@ -251,6 +253,10 @@ SCHEMAS = {
    executeRead "listJiraBoardSprints" (boardId, state "active"). Keep name, goal and end date. No discover call.
    If either fails, sprint: null.
 7. When a response is large, it is saved to a file: extract the fields with jq or python, don't read it whole.
+   When it comes inline, copy its fields exactly.
+8. Integrity: every issue and every field in the file comes from a response of this run. Never add an issue
+   you didn't fetch (no placeholders for parents or epics), never guess a field: leave it out instead. If a
+   search fails, write what the others returned and name the failed step in your reply.
 Write <folder>/jira.json with the Write tool:
 {
   "source": "jira", "status": "ok", "complete": true, "pages": <search pages read>,
@@ -273,15 +279,17 @@ page of every search was read. If the Atlassian connector is missing write
 Get the user's email with get_me.
 
 1. In one turn, in parallel:
-   a. outlook_email_search with recipient = <my email>, afterDateTime = <lookback>, brief true, limit 25,
-      every page while nextOffset, at most 8 pages. Brief results have only sender, subject and date.
-   b. outlook_email_search with flagStatus "flagged", brief true, 1 page.
+   a. Unread: outlook_email_search with query "isread:false", afterDateTime = <lookback>, brief true, limit 25,
+      offsets 0, 25, 50 and 75 at once; if the last one still has nextOffset, the next four in one more turn
+      (at most 8 pages). Brief results have only sender, subject and date.
+   b. Flagged: outlook_email_search with flagStatus "flagged", brief true, 1 page.
 2. People: drop every message whose sender address or name contains any of mail_ignore (case-insensitive), is
    my own address, or is clearly automated (notifications, alerts, reports, invites, newsletters, tools).
    What is left are the candidate senders.
-3. Read status: for each candidate sender (at most 12, the most recent first), in parallel in one turn:
+3. Details: for each candidate sender (at most 12, the most recent first), in parallel in one turn:
    outlook_email_search with sender = <their address>, recipient = <my email>, afterDateTime = <lookback>, limit 5
-   (full results: they carry isRead and a summary). Never call read_resource.
+   (full results: they carry isRead and a summary). Keep only their messages with isRead false.
+   Never call read_resource.
 Write <folder>/mail.json with one item per unread message from those people, plus every flagged message:
 {
   "source": "mail", "status": "ok", "complete": true, "pages": <pages read>, "me": "<email>",
@@ -296,9 +304,10 @@ Get the user's email and name with get_me.
 
 Window: <since> (the previous workday). Teams is high-volume: never search further back, never search by
 the user's name (it matches nearly every message), and never use any other query than these two.
-Make calls 1 and 2 in parallel, in one turn, and keep paging both together.
+Pages are fetched in parallel: request offsets 0, 25, 50 and 75 of both searches in one turn; for a search
+whose last page still has nextOffset, request its next four offsets in one more turn.
 1. To me: chat_message_search with query "*", recipient = <my email>, afterDateTime = <since>, limit 25,
-   offset 0, then the next page while the response has nextOffset, at most 4 pages.
+   at most 8 pages (offsets 0 to 175).
 2. From me: the same with sender = <my email> instead of recipient, at most 4 pages.
 3. Channel posts are not covered (recipient excludes them); GitHub and Jira cover mentions there.
 4. A message's real time is its id (epoch milliseconds), not createdDateTime. Convert it to the timezone.
@@ -461,7 +470,7 @@ L = {
     "mentioned": "Te mencionan", "story_moves": "Mergeado en tus ramas story", "jira": "Jira", "fixes": "Avisos del tablero (revísalos tú en Jira)",
     "unanswered": "Comentarios sin responder", "comms": "Correo y Teams", "today": "Hoy", "no_meetings": "sin reuniones",
     "release": "Release", "coverage": "Cobertura", "more": "+{n} más", "direct": "directa", "team": "vía equipo",
-    "rereview": "re-revisión", "old": "{a}", "overdue": "atrasado", "new": "nuevo", "unavailable": "no disponible", "capped": "recortado",
+    "rereview": "re-revisión", "old": "{a}", "overdue": "atrasado", "new": "nuevo", "unavailable": "no disponible", "capped": "recortado", "move_to": "Pasar a **{target}**",
     "mail": "correo", "teams_l": "Teams", "issues_gh": "Issues de GitHub asignadas",
     "phase_sprint": "{v}: corte de {b} el {cut} (en {n} días laborables) · regresión {rs}–{re} · despliegue {dep}",
     "phase_regression": "{v} en regresión hasta el {re} (despliegue {dep}). Lo que entre ahora en {b} va a la siguiente release",
@@ -500,7 +509,7 @@ L = {
     "mentioned": "Mentioning you", "story_moves": "Merged into your story branches", "jira": "Jira", "fixes": "Board warnings (check them in Jira)",
     "unanswered": "Unanswered comments", "comms": "Mail and Teams", "today": "Today", "no_meetings": "no meetings",
     "release": "Release", "coverage": "Coverage", "more": "+{n} more", "direct": "direct", "team": "via team",
-    "rereview": "re-review", "old": "{a}", "overdue": "overdue", "new": "new", "unavailable": "unavailable", "capped": "capped",
+    "rereview": "re-review", "old": "{a}", "overdue": "overdue", "new": "new", "unavailable": "unavailable", "capped": "capped", "move_to": "Move to **{target}**",
     "mail": "mail", "teams_l": "Teams", "issues_gh": "GitHub issues assigned",
     "phase_sprint": "{v}: {b} is cut on {cut} (in {n} workdays) · regression {rs}–{re} · deploy {dep}",
     "phase_regression": "{v} in regression until {re} (deploy {dep}). What reaches {b} now goes to the next release",
@@ -819,7 +828,14 @@ def run_render(args):
         lines.append(f"\n### {t['jira']}")
         if fixes:
             lines.append(f"**{t['fixes']}**")
-            lines += capped(lang, [f"- {f['text']}" for f in fixes], 10)
+            moves, other = {}, []
+            for f in fixes:
+                if f["kind"] == "transition" and f.get("target"):
+                    moves.setdefault(f["target"], []).append(f["key"])
+                else:
+                    other.append(f"- {f['text']}")
+            lines += [f"- {t['move_to'].format(target=target)}: {', '.join(keys)}" for target, keys in moves.items()]
+            lines += capped(lang, other, 6)
         if forgotten:
             lines.append(t["forgotten"].format(n=len(forgotten), list=", ".join(forgotten[:8]) + (" …" if len(forgotten) > 8 else "")))
         if unanswered:

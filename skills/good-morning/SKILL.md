@@ -3,7 +3,7 @@ name: good-morning
 description: 'Trigger: good morning, start the day, what is pending, prepare my daily. Morning secretary: what you left pending (your and your team''s PRs, your Jira board, unanswered Teams, unread mail from people) and a script for the daily scrum; repo PRs only without a work setup.'
 allowed-tools: Bash(python3 *), Bash(python *), Bash(git *), Bash(gh *)
 metadata:
-  version: '4.0'
+  version: '4.1'
 ---
 
 # Activation Contract
@@ -44,7 +44,7 @@ Launch three subagents in a single message: **jira**, **mail**, and **teams + ca
 
 > Run `<report> schema <source>` (for teams + calendar: `<report> schema teams calendar`) and follow its instructions exactly, read-only. Do it yourself: never launch subagents. The schema already prints the inputs and the tools to load. The user's language is `<language>`. Write the file with the Write tool, then run `<report> check` and fix every problem it lists for your source. Reply with one line per source: item count, pages read, capped searches, anything that failed.
 
-While they run, wait: don't poll, read their files or start other work. The schemas cap every search (Teams: previous workday only, 4 pages per search; mail: this week in brief form, then at most 12 small lookups for read status), so a run should stay around 40 connector calls in total.
+While they run, wait: don't poll, read their files or start other work. The schemas cap every search (Teams: previous workday only, up to 8 pages fetched in parallel; mail: only unread mail this week, then at most 12 small lookups for details), so a run should stay around 40 connector calls in total.
 
 If this session has no Atlassian connector, write `<folder>/jira.json` yourself as `{"source": "jira", "status": "unavailable", "reason": "no Atlassian connector"}` instead of launching that subagent. The same for mail, teams and calendar without the Microsoft 365 connector.
 
