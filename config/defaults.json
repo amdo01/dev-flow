@@ -2,7 +2,8 @@
   "timezone": null,
   "jira": {
     "site": null,
-    "projects": []
+    "projects": [],
+    "flow": {}
   },
   "github": {
     "owner": null
@@ -38,5 +39,9 @@
     "training": null,
     "releases": null,
     "extra_rules": []
+  },
+  "releases": {
+    "branch": "develop",
+    "calendar": []
   }
 }

@@ -9,7 +9,7 @@ These are Claude skills, so they work the same on macOS, Linux and Windows and u
 | Command | What it does |
 |---|---|
 | `/dev-flow:new-subtask ABC-123` | Creates the ticket's branch with the name Jira suggests, in a new worktree, installs dependencies and opens a Claude session that plans it. A sub-task gets a `feature/` branch from its story's branch, which is created from develop if missing. A story gets a `story/` branch from develop. |
-| `/dev-flow:good-morning` | Morning summary. With a work setup: reviews requested, follow-ups, mentions and your PRs across the whole GitHub organization, Jira board checks with proposed fixes, pending and overdue mail and Teams, today's meetings, and a script for the daily scrum. Otherwise: the current repo's PRs and what landed in the last 24 h |
+| `/dev-flow:good-morning` | Morning summary. With a work setup: reviews requested, follow-ups, mentions and your PRs across the whole GitHub organization, the release calendar and your work in develop that isn't tested yet, Jira board checks with proposed fixes, pending and overdue mail and Teams, today's meetings, and a script for the daily scrum. Otherwise: the current repo's PRs and what landed in the last 24 h |
 | `/dev-flow:review-pr [n]` | Picks a PR and reviews it |
 | `/dev-flow:close-pr [branch]` | Removes a merged PR's worktree, Herdr space and local branch |
 | `/dev-flow:good-bye [days]` | Fills pending Jira worklogs from git, GitHub, your calendar and Teams, and gives you the time sheet for your HR tool |
@@ -45,6 +45,13 @@ To update, run `git pull`, then `claude plugin marketplace update dev-flow` and 
   "worklog": {
     "meetings": "ABC-1", "admin": "ABC-1", "training": "ABC-2", "releases": "ABC-3",
     "extra_rules": ["Support for customer X → ABC-42"]
+  },
+  "releases": {
+    "branch": "develop",
+    "calendar": [
+      { "version": "v1.4.0", "sprint_start": "2027-01-04", "sprint_end": "2027-01-22",
+        "regression_start": "2027-01-25", "regression_end": "2027-01-29", "deploy": "2027-02-01" }
+    ]
   }
 }
 ```
@@ -60,9 +67,11 @@ To update, run `git pull`, then `claude plugin marketplace update dev-flow` and 
 | `worktrees` | Where worktrees go. Empty: Herdr's worktrees folder, or `~/.herdr/worktrees` |
 | `workday` | Working hours per weekday (default 9–13 and 14–17, Monday to Friday); the daily total comes from them |
 | `worklog` | Tickets for meetings, admin, training and releases (required by `good-bye`), plus your `extra_rules` |
+| `jira.flow` | Per project (or `default`): the workflow's statuses in `order`, and which one is `start`, `review`, `merged` (where a ticket goes when its PR is merged) and `tested` (safe to release). `good-morning` uses it to propose status fixes and to spot untested work. Empty: only Jira's status categories are used |
+| `releases` | `branch` the releases are cut from (default `develop`) and the `calendar`: one entry per release with `version`, `sprint_start`, `sprint_end`, `regression_start` (the cut), `regression_end` and `deploy`. `good-morning` warns about your work in that branch that isn't tested before it goes into a release |
 | `review_command` | Skill that `review-pr` uses. Empty: `/code-review` |
 | `timezone` | Timezone for worklogs. Empty: the computer's |
 
 ## Layout
 
-`skills/<command>/SKILL.md` holds each command. `scripts/` holds the Python helpers they use: config, repo info, branch names, your stories, activity for worklogs, and the GitHub organization inbox for the morning summary. `.claude-plugin/` makes this repo both the plugin and its marketplace.
+`skills/<command>/SKILL.md` holds each command. `scripts/` holds the Python helpers they use: config, repo info, branch names, your stories, activity for worklogs, the GitHub organization inbox, and `morning_report.py`, which gathers, checks and renders the morning summary (sources are cached in `~/.cache/dev-flow/morning/<date>`). `.claude-plugin/` makes this repo both the plugin and its marketplace.

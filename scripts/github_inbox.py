@@ -1,26 +1,28 @@
 #!/usr/bin/env python3
-"""github_inbox.py [owner] [--since YYYY-MM-DD[THH:MM]]
+"""github_inbox.py [owner] [--since YYYY-MM-DD[THH:MM]] [--json FILE]
 
 Everything that needs me on GitHub across a whole organization (default: github.owner
-from the config), for the morning summary. One line per PR, each with what I have to do.
+from the config), for the morning summary:
 
-  # Waiting for my review   open PRs where my review is requested (me or one of my teams)
-  # Follow-ups              open PRs by others that I reviewed or commented on, with news
-                            since my last review: new commits, replies, unresolved threads
-  # Mentioned               open PRs and issues that mention me, updated since --since
-  # My open PRs             what each one needs: CI, conflicts, comments to answer, reviews
-  # Merged since            PRs merged in the org since --since, marking the ones merged
-                            into a story branch one of my PRs comes from or goes into
-  # Assigned issues         open issues assigned to me
+  review_requested  open PRs where my review is requested (me or one of my teams)
+  followups         open PRs by others that I reviewed or commented on, with news since
+                    my last review: new commits, replies, answered threads
+  mentioned         open PRs and issues that mention me, updated since --since
+  mine              my open PRs and what each needs (todo: mine, wait: others')
+  merged_org        PRs merged in the org since --since, marking merges into a story
+                    branch one of my PRs comes from or goes into
+  my_merged         my PRs merged in the last 30 days (for the Jira checks)
+  issues            open issues assigned to me
 
---since defaults to the start of the previous workday (config workday and timezone).
-Needs gh logged in."""
-import datetime as dt, json, os, subprocess, sys
+Prints them as text, or writes them as JSON with --json. --since defaults to the start
+of the previous workday (config workday and timezone). Needs gh logged in."""
+import datetime as dt, json, os, re, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config
 
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+SHARED_BASES = ("develop", "main", "master")
 
 
 def gh(*args):
@@ -30,7 +32,7 @@ def gh(*args):
     return r.stdout
 
 
-def tz(cfg):
+def zone_of(cfg):
     name = cfg.get("timezone")
     if name:
         from zoneinfo import ZoneInfo
@@ -38,22 +40,20 @@ def tz(cfg):
     return dt.datetime.now().astimezone().tzinfo
 
 
-def default_since(cfg, zone):
-    """Start of the previous workday, in the configured timezone."""
+def workday_start(cfg, zone, back=1):
+    """Start of the workday `back` workdays before today, in the configured timezone."""
     workday = cfg.get("workday") or {}
     day = dt.datetime.now(zone).date()
-    for _ in range(14):
+    found = 0
+    for _ in range(31):
         day -= dt.timedelta(days=1)
         blocks = workday.get(DAYS[day.weekday()])
         if blocks:
-            h, m = map(int, blocks[0].split("-")[0].split(":"))
-            return dt.datetime.combine(day, dt.time(h, m), zone)
-    return dt.datetime.now(zone) - dt.timedelta(days=1)
-
-
-def parse_since(text, zone):
-    value = dt.datetime.fromisoformat(text)
-    return value if value.tzinfo else value.replace(tzinfo=zone)
+            found += 1
+            if found == back:
+                h, m = map(int, blocks[0].split("-")[0].split(":"))
+                return dt.datetime.combine(day, dt.time(h, m), zone)
+    return dt.datetime.now(zone) - dt.timedelta(days=back)
 
 
 def ts(text):
@@ -67,9 +67,25 @@ def age(when, now):
     return f"{int(hours)}h" if hours < 48 else f"{int(hours // 24)}d"
 
 
+def key_regex(cfg):
+    projects = (cfg.get("jira") or {}).get("projects") or []
+    prefix = "|".join(re.escape(p) for p in projects) or "[A-Z][A-Z0-9]+"
+    return re.compile(rf"\b({prefix})-(\d+)", re.IGNORECASE)
+
+
+def keys_in(regex, *texts):
+    out = []
+    for text in texts:
+        for p, n in regex.findall(text or ""):
+            k = f"{p.upper()}-{n}"
+            if k not in out:
+                out.append(k)
+    return out
+
+
 PR_FIELDS = """
   ... on PullRequest {
-    number title url isDraft createdAt updatedAt baseRefName headRefName
+    number title url isDraft createdAt updatedAt mergedAt baseRefName headRefName
     repository { name }
     author { login }
     reviewDecision mergeable
@@ -79,20 +95,27 @@ PR_FIELDS = """
     latestReviews(first: 20) { nodes { author { login } state submittedAt } }
     reviews(last: 30) { nodes { author { login } state submittedAt } }
     comments(last: 20) { nodes { author { login } createdAt } }
-    reviewThreads(first: 60) { nodes { isResolved isOutdated
-      comments(first: 30) { nodes { author { login } createdAt path } } } }
+    reviewThreads(first: 60) { nodes { isResolved
+      comments(first: 30) { nodes { author { login } createdAt } } } }
   }
   ... on Issue {
     number title url createdAt updatedAt
     repository { name }
     author { login }
-    comments(last: 20) { nodes { author { login } createdAt } }
+  }
+"""
+
+LIGHT_FIELDS = """
+  ... on PullRequest {
+    number title url createdAt updatedAt mergedAt baseRefName headRefName
+    repository { name }
+    author { login }
   }
 """
 
 
-def search(query, limit=50):
-    gql = "query($q: String!, $n: Int!) { search(query: $q, type: ISSUE, first: $n) { issueCount nodes { %s } } }" % PR_FIELDS
+def search(query, limit=50, fields=PR_FIELDS):
+    gql = "query($q: String!, $n: Int!) { search(query: $q, type: ISSUE, first: $n) { issueCount nodes { %s } } }" % fields
     data = json.loads(gh("api", "graphql", "-f", f"query={gql}", "-f", f"q={query}", "-F", f"n={limit}"))
     found = data["data"]["search"]
     return [n for n in found["nodes"] if n], found["issueCount"]
@@ -127,7 +150,6 @@ def threads_waiting(pr, me, mine):
 
 
 def new_comments(pr, me, after):
-    """Conversation comments by others after `after`."""
     return sum(1 for c in pr.get("comments", {}).get("nodes", [])
                if login_of(c) != me and after and ts(c["createdAt"]) > after)
 
@@ -138,52 +160,44 @@ def my_last_review(pr, me):
     return max(times) if times else None
 
 
-def head(pr, now):
-    draft = " [draft]" if pr.get("isDraft") else ""
-    return f"{pr['repository']['name']}#{pr['number']}{draft} {pr['title'][:90]} — @{login_of(pr)} · {age(ts(pr['createdAt']), now)} old"
+def base_record(pr, regex):
+    return {
+        "repo": pr["repository"]["name"], "number": pr["number"], "title": pr["title"],
+        "url": pr["url"], "author": login_of(pr), "draft": bool(pr.get("isDraft")),
+        "created": pr.get("createdAt"), "updated": pr.get("updatedAt"),
+        "head": pr.get("headRefName"), "base": pr.get("baseRefName"),
+        # the PR's own ticket: from its branch first, then its title
+        "keys": keys_in(regex, pr.get("headRefName"), pr.get("title")),
+    }
 
 
-def main():
-    cfg = config.load()
-    args = sys.argv[1:]
-    zone = tz(cfg)
-    since = None
-    if "--since" in args:
-        i = args.index("--since")
-        since = parse_since(args[i + 1], zone)
-        del args[i:i + 2]
-    since = since or default_since(cfg, zone)
-    owner = args[0] if args else (cfg.get("github") or {}).get("owner")
-    if not owner:
-        sys.exit("no owner: pass one or set github.owner in the config")
+def collect(cfg, owner, since):
+    regex = key_regex(cfg)
     me = gh("api", "user", "-q", ".login").strip()
     now = dt.datetime.now(dt.timezone.utc)
     day = since.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    month = (now - dt.timedelta(days=30)).strftime("%Y-%m-%d")
     base = f"org:{owner} archived:false"
-    print(f"owner {owner} · me @{me} · since {since.strftime('%a %Y-%m-%d %H:%M %z')}")
+    out = {"owner": owner, "me": me, "since": since.isoformat(), "generated": now.isoformat()}
 
-    # Waiting for my review
     requested, total = search(f"{base} is:pr is:open review-requested:{me} sort:created-asc")
-    print(f"\n# Waiting for my review ({total})")
+    out["review_requested_total"] = total
+    out["review_requested"] = []
     seen = set()
     for pr in requested:
         seen.add(pr["url"])
-        direct = any((n["requestedReviewer"] or {}).get("login") == me for n in pr["reviewRequests"]["nodes"])
+        rec = base_record(pr, regex)
         mine = my_last_review(pr, me)
-        notes = ["direct" if direct else "via team"]
-        if mine:
-            notes.append(f"re-review (your last review {age(mine, now)} ago)")
-        others = [login_of(r) for r in pr["latestReviews"]["nodes"] if login_of(r) != me and r["state"] == "APPROVED"]
-        if others:
-            notes.append("approved by " + ", ".join(others))
-        state = checks(pr)
-        if state and state != "SUCCESS":
-            notes.append(f"CI {state.lower()}")
-        print(f"- {head(pr, now)} · {'; '.join(notes)}")
+        rec.update({
+            "direct": any((n["requestedReviewer"] or {}).get("login") == me for n in pr["reviewRequests"]["nodes"]),
+            "my_last_review": mine.isoformat() if mine else None,
+            "approved_by": [login_of(r) for r in pr["latestReviews"]["nodes"] if login_of(r) != me and r["state"] == "APPROVED"],
+            "ci": checks(pr),
+        })
+        out["review_requested"].append(rec)
 
-    # Follow-ups on PRs I reviewed or commented on
     follow, _ = search(f"{base} is:pr is:open involves:{me} -author:{me} sort:updated-desc", 50)
-    lines = []
+    out["followups"] = []
     for pr in follow:
         if pr["url"] in seen:
             continue
@@ -197,84 +211,182 @@ def main():
         notes = []
         commit = last_commit(pr)
         if mine and commit and commit > mine:
-            notes.append("new commits since your review")
+            notes.append({"code": "new_commits"})
         waiting = threads_waiting(pr, me, mine=False)
         if waiting:
-            notes.append(f"{waiting} thread(s) answered, unresolved")
+            notes.append({"code": "threads_answered", "n": waiting})
         replies = new_comments(pr, me, last_mine)
         if replies:
-            notes.append(f"{replies} new comment(s)")
-        my_state = next((r["state"] for r in pr["latestReviews"]["nodes"] if login_of(r) == me), None)
-        if my_state == "CHANGES_REQUESTED":
-            notes.append("you requested changes")
+            notes.append({"code": "new_comments", "n": replies})
+        if next((r["state"] for r in pr["latestReviews"]["nodes"] if login_of(r) == me), None) == "CHANGES_REQUESTED":
+            notes.append({"code": "you_requested_changes"})
         if notes:
             seen.add(pr["url"])
-            lines.append(f"- {head(pr, now)} · {'; '.join(notes)}")
-    print(f"\n# Follow-ups on PRs you reviewed ({len(lines)})")
-    print("\n".join(lines))
+            rec = base_record(pr, regex)
+            rec["notes"] = notes
+            out["followups"].append(rec)
 
-    # Mentioned
     mentioned, _ = search(f"{base} is:open mentions:{me} -author:{me} updated:>={day} sort:updated-desc", 30)
-    lines = [f"- {head(n, now)}" for n in mentioned if n["url"] not in seen]
-    print(f"\n# Mentioned since {since.strftime('%a %H:%M')} ({len(lines)})")
-    print("\n".join(lines))
+    out["mentioned"] = [base_record(n, regex) for n in mentioned if n["url"] not in seen]
 
-    # My open PRs
     mine_prs, total = search(f"{base} is:pr is:open author:{me} sort:created-asc")
-    print(f"\n# My open PRs ({total})")
+    out["mine_total"] = total
+    out["mine"] = []
     for pr in mine_prs:
         todo, wait = [], []
         state = checks(pr)
         if state in ("FAILURE", "ERROR"):
-            todo.append("fix CI")
+            todo.append({"code": "fix_ci"})
         elif state in ("PENDING", "EXPECTED"):
-            wait.append("CI running")
+            wait.append({"code": "ci_running"})
         if pr["mergeable"] == "CONFLICTING":
-            todo.append("resolve conflicts")
+            todo.append({"code": "conflicts"})
         threads = threads_waiting(pr, me, mine=True)
         if threads:
-            todo.append(f"answer {threads} review thread(s)")
+            todo.append({"code": "answer_threads", "n": threads})
         my_comment = max([ts(c["createdAt"]) for c in pr["comments"]["nodes"] if login_of(c) == me], default=None)
         replies = new_comments(pr, me, my_comment or ts(pr["createdAt"]))
         if replies:
-            todo.append(f"read {replies} comment(s)")
+            todo.append({"code": "read_comments", "n": replies})
         changes = [login_of(r) for r in pr["latestReviews"]["nodes"] if r["state"] == "CHANGES_REQUESTED"]
         if changes:
-            todo.append("changes requested by " + ", ".join(changes))
+            todo.append({"code": "changes_requested", "by": changes})
         approved = [login_of(r) for r in pr["latestReviews"]["nodes"] if r["state"] == "APPROVED"]
         pending = [(n["requestedReviewer"] or {}).get("login") or (n["requestedReviewer"] or {}).get("slug")
                    for n in pr["reviewRequests"]["nodes"]]
+        pending = [p for p in pending if p]
         if pending:
-            wait.append("review from " + ", ".join(p for p in pending if p))
+            wait.append({"code": "review_from", "by": pending})
         elif not approved and not changes and not pr["isDraft"]:
-            todo.append("no reviewer requested")
+            todo.append({"code": "no_reviewer"})
         if pr["reviewDecision"] == "APPROVED" and not todo and state in (None, "SUCCESS"):
-            todo.append("approved, ready to merge")
+            todo.append({"code": "ready_to_merge"})
         if approved:
-            wait.append("approved by " + ", ".join(approved))
-        status = "TODO: " + "; ".join(todo) if todo else "waiting: " + ("; ".join(wait) or "nothing pending")
-        if todo and wait:
-            status += " · waiting: " + "; ".join(wait)
-        print(f"- {head(pr, now)} · {pr['headRefName']} → {pr['baseRefName']} · idle {age(ts(pr['updatedAt']), now)} · {status}")
+            wait.append({"code": "approved_by", "by": approved})
+        rec = base_record(pr, regex)
+        rec.update({"ci": state, "mergeable": pr["mergeable"], "todo": todo, "wait": wait})
+        out["mine"].append(rec)
 
-    # Merged in the org since
-    merged, total = search(f"org:{owner} is:pr is:merged merged:>={day} sort:updated-desc", 50)
-    print(f"\n# Merged in {owner} since {since.strftime('%a %H:%M')} ({total})")
-    mine_bases = {}
-    for pr in mine_prs:
-        for ref in (pr["baseRefName"], pr["headRefName"]):
-            mine_bases.setdefault((pr["repository"]["name"], ref), []).append(f"#{pr['number']}")
+    mine_refs = {}
+    for pr in out["mine"]:
+        for ref in (pr["base"], pr["head"]):
+            mine_refs.setdefault((pr["repo"], ref), []).append(pr["number"])
+    merged, total = search(f"org:{owner} is:pr is:merged merged:>={day} sort:updated-desc", 50, LIGHT_FIELDS)
+    out["merged_org_total"] = total
+    out["merged_org"] = []
     for pr in merged:
-        shared = pr["baseRefName"] not in ("develop", "main", "master")
-        hit = shared and mine_bases.get((pr["repository"]["name"], pr["baseRefName"]))
-        mark = f" · moves the base of your {', '.join(hit)}" if hit else ""
-        print(f"- {pr['repository']['name']}#{pr['number']} {pr['title'][:80]} — @{login_of(pr)} · {pr['headRefName']} → {pr['baseRefName']}{mark}")
+        rec = base_record(pr, regex)
+        rec["merged"] = pr.get("mergedAt")
+        rec["affects"] = [] if rec["base"] in SHARED_BASES else mine_refs.get((rec["repo"], rec["base"]), [])
+        out["merged_org"].append(rec)
 
-    # Issues assigned to me
+    # My PRs merged in the last 30 days, and when each reached the release branch:
+    # directly, or through the story branch it was merged into.
+    branch = (cfg.get("releases") or {}).get("branch") or "develop"
+    my_merged, _ = search(f"org:{owner} is:pr is:merged author:{me} merged:>={month} sort:updated-desc", 50, LIGHT_FIELDS)
+    out["release_branch"] = branch
+    out["my_merged"] = []
+    stories = {}
+    for pr in my_merged:
+        rec = base_record(pr, regex)
+        rec["merged"] = pr.get("mergedAt")
+        rec["in_release_branch"] = rec["merged"] if rec["base"] == branch else None
+        out["my_merged"].append(rec)
+        if rec["base"] != branch and rec["base"] not in SHARED_BASES:
+            stories.setdefault((rec["repo"], rec["base"]), []).append(rec)
+    for (repo, story), recs in list(stories.items())[:15]:
+        found, _ = search(f"repo:{owner}/{repo} is:pr is:merged head:{story} base:{branch}", 5, LIGHT_FIELDS)
+        when = min((p.get("mergedAt") for p in found if p.get("mergedAt")), default=None)
+        for rec in recs:
+            if when and when >= rec["merged"]:
+                rec["in_release_branch"] = when
+
     issues, total = search(f"{base} is:issue is:open assignee:{me} sort:updated-desc", 20)
-    print(f"\n# Assigned issues ({total})")
-    for n in issues:
-        print(f"- {n['repository']['name']}#{n['number']} {n['title'][:90]} · updated {age(ts(n['updatedAt']), now)} ago")
+    out["issues_total"] = total
+    out["issues"] = [base_record(n, regex) for n in issues]
+    return out
+
+
+def code_text(item):
+    c = item["code"]
+    n, by = item.get("n"), ", ".join(item.get("by") or [])
+    return {
+        "fix_ci": "fix CI", "ci_running": "CI running", "conflicts": "resolve conflicts",
+        "answer_threads": f"answer {n} review thread(s)", "read_comments": f"read {n} comment(s)",
+        "changes_requested": f"changes requested by {by}", "review_from": f"review from {by}",
+        "no_reviewer": "no reviewer requested", "ready_to_merge": "approved, ready to merge",
+        "approved_by": f"approved by {by}", "new_commits": "new commits since your review",
+        "threads_answered": f"{n} thread(s) answered, unresolved", "new_comments": f"{n} new comment(s)",
+        "you_requested_changes": "you requested changes",
+    }.get(c, c)
+
+
+def print_text(data):
+    now = dt.datetime.now(dt.timezone.utc)
+    since = dt.datetime.fromisoformat(data["since"])
+
+    def head(pr):
+        draft = " [draft]" if pr["draft"] else ""
+        return f"{pr['repo']}#{pr['number']}{draft} {pr['title'][:90]} — @{pr['author']} · {age(ts(pr['created']), now)} old"
+
+    print(f"owner {data['owner']} · me @{data['me']} · since {since.strftime('%a %Y-%m-%d %H:%M %z')}")
+    print(f"\n# Waiting for my review ({data['review_requested_total']})")
+    for pr in data["review_requested"]:
+        notes = ["direct" if pr["direct"] else "via team"]
+        if pr["my_last_review"]:
+            notes.append(f"re-review (your last review {age(ts(pr['my_last_review']), now)} ago)")
+        if pr["approved_by"]:
+            notes.append("approved by " + ", ".join(pr["approved_by"]))
+        if pr["ci"] and pr["ci"] != "SUCCESS":
+            notes.append(f"CI {pr['ci'].lower()}")
+        print(f"- {head(pr)} · {'; '.join(notes)}")
+    print(f"\n# Follow-ups on PRs you reviewed ({len(data['followups'])})")
+    for pr in data["followups"]:
+        print(f"- {head(pr)} · {'; '.join(code_text(x) for x in pr['notes'])}")
+    print(f"\n# Mentioned since {since.strftime('%a %H:%M')} ({len(data['mentioned'])})")
+    for pr in data["mentioned"]:
+        print(f"- {head(pr)}")
+    print(f"\n# My open PRs ({data['mine_total']})")
+    for pr in data["mine"]:
+        todo = "; ".join(code_text(x) for x in pr["todo"])
+        wait = "; ".join(code_text(x) for x in pr["wait"])
+        status = f"TODO: {todo}" if todo else f"waiting: {wait or 'nothing pending'}"
+        if todo and wait:
+            status += f" · waiting: {wait}"
+        print(f"- {head(pr)} · {pr['head']} → {pr['base']} · idle {age(ts(pr['updated']), now)} · {status}")
+    print(f"\n# Merged in {data['owner']} since {since.strftime('%a %H:%M')} ({data['merged_org_total']})")
+    for pr in data["merged_org"]:
+        mark = f" · moves the base of your {', '.join('#' + str(n) for n in pr['affects'])}" if pr["affects"] else ""
+        print(f"- {pr['repo']}#{pr['number']} {pr['title'][:80]} — @{pr['author']} · {pr['head']} → {pr['base']}{mark}")
+    print(f"\n# Assigned issues ({data['issues_total']})")
+    for n in data["issues"]:
+        print(f"- {n['repo']}#{n['number']} {n['title'][:90]} · updated {age(ts(n['updated']), now)} ago")
+
+
+def main():
+    cfg = config.load()
+    args = sys.argv[1:]
+    zone = zone_of(cfg)
+    since = out_file = None
+    if "--since" in args:
+        i = args.index("--since")
+        since = dt.datetime.fromisoformat(args[i + 1])
+        since = since if since.tzinfo else since.replace(tzinfo=zone)
+        del args[i:i + 2]
+    if "--json" in args:
+        i = args.index("--json")
+        out_file = args[i + 1]
+        del args[i:i + 2]
+    since = since or workday_start(cfg, zone)
+    owner = args[0] if args else (cfg.get("github") or {}).get("owner")
+    if not owner:
+        sys.exit("no owner: pass one or set github.owner in the config")
+    data = collect(cfg, owner, since)
+    if out_file:
+        with open(out_file, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+    else:
+        print_text(data)
 
 
 if __name__ == "__main__":

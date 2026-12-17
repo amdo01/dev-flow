@@ -1,102 +1,83 @@
 ---
 name: good-morning
-description: 'Trigger: good morning, start the day, what PRs do I have, what is pending, prepare my daily. Morning summary. With a work setup (github.owner plus the Jira or Microsoft 365 connector) it covers the whole GitHub organization (reviews requested, follow-ups, mentions, your PRs and what each needs), checks your Jira board is up to date, lists pending and overdue mail and Teams conversations, today''s meetings, and drafts your script for the daily scrum. Otherwise it summarises the PRs and changes of the current repo.'
+description: 'Trigger: good morning, start the day, what PRs do I have, what is pending, prepare my daily. Morning summary. With a work setup (github.owner plus the Jira or Microsoft 365 connector) it covers the whole GitHub organization (reviews requested, follow-ups, mentions, your PRs and what each needs), the release calendar and what of yours is in develop untested, checks your Jira board is up to date, lists pending and overdue mail and Teams conversations and today''s meetings, and drafts your script for the daily scrum. Otherwise it summarises the PRs and changes of the current repo.'
 allowed-tools: Bash(python3 *), Bash(python *), Bash(git *), Bash(gh *)
 metadata:
-  version: '2.0'
+  version: '3.0'
 ---
 
 # Activation Contract
 
 Load when the user runs `/dev-flow:good-morning` or asks how their day starts: PRs to review, what is pending, what changed, or help with the daily. Answer in the user's language.
 
-# Configuration and mode
+# Mode
 
-Run `<plugin>/scripts/config.py` first (`<plugin>` is two folders above this skill's base directory). Values in `code` below come from it.
+Run `<plugin>/scripts/config.py` first (`<plugin>` is two folders above this skill's base directory).
 
-- **Work mode** when `github.owner` is set **and** this session has the Atlassian or the Microsoft 365 connector. It covers the whole organization and every source; it does not need to run inside a repo. Skip any source whose connector is missing and say so in one line.
-- **Repo mode** otherwise: only the current repo (section *Repo mode* at the end).
+- **Work mode** when `github.owner` is set **and** this session has the Atlassian or the Microsoft 365 connector. It covers the whole organization; it does not need to run inside a repo.
+- **Repo mode** otherwise (section at the end).
 
 # Hard Rules
 
+- The script `morning_report.py` decides what goes in the summary: which items are pending, the Jira fixes, the release risk, the priorities, the caps. Do not add, drop, reorder or reword its items, and do not compute any of that yourself.
+- Never write a source file (`jira.json`, `mail.json`, `teams.json`, `calendar.json`) with made-up or partial data. The only file you may write yourself is an `unavailable` one, for a connector this session doesn't have.
 - GitHub, mail, Teams and calendar are read-only: never comment, approve, merge, push, reply, send or mark anything.
-- Jira: never change anything before the user approves the proposed fixes (step 5).
-- Short is the point. The answer must fit on one screen: one line per item, no padding, no repeated items across sections. Cap each list (5 lines, then `+N more`), and put the details the user may want later behind an offer, not in the summary.
-- Every claim comes from what you read. If a source fails, say so instead of guessing.
+- Jira: change nothing before the user approves fixes by number (step 5).
 
 # Paths
 
-Write commands with absolute paths, not shell variables (`P=…; python3 $P/…`): the permission check rejects variables it can't resolve. Run the scripts with `python3` (`python` on Windows).
+Write commands with absolute paths, not shell variables (`P=…; python3 $P/…`): the permission check rejects variables it can't resolve. Run the scripts with `python3` (`python` on Windows). `<report>` below is `python3 <plugin>/scripts/morning_report.py`.
 
 # Work mode
 
-## 1. Gather (in parallel)
+Every step runs, in this order, every time.
 
-Run these at the same time. Keep the raw output out of the answer.
+## 1. Init
 
-- **GitHub:** `python3 <plugin>/scripts/github_inbox.py`. It prints the window it uses (`since` = start of the previous workday) and, across the org: PRs waiting for my review, follow-ups on PRs I reviewed (new commits, replies, answered threads), mentions, my open PRs with what each needs (`TODO:` is mine, `waiting:` is others'), PRs merged since (marking merges into a story branch one of my PRs uses) and issues assigned to me.
-- **Yesterday's work:** `python3 <plugin>/scripts/activity.py <previous workday> <previous workday>` in the background (commits, edited files, Claude sessions, PRs and reviews of that day). It feeds the daily script and the Jira checks.
-- **Jira subagent** (when the Atlassian connector exists). Give it `jira.site`, `jira.projects`, the `since` window and the `timezone`, and ask it to return compact lines, not raw JSON:
-  1. cloudId with `getAccessibleAtlassianResources`, accountId with `atlassianUserInfo`.
-  2. My board: `searchJiraIssuesUsingJql` with `assignee = currentUser() AND (sprint in openSprints() OR statusCategory = "In Progress") AND project in (<projects>)` (drop the project filter when `jira.projects` is empty), fields `summary,status,issuetype,parent,priority,updated,duedate,timeoriginalestimate,timeestimate,timespent,subtasks,labels`, `view: "evidence"`. One line per issue: `key | type | status | parent | updated | due | estimate/remaining/spent | subtasks done/total`. Also the active sprint's name, end date and goal if the response carries them.
-  3. Parents: the same fields for the parent stories of those issues, to check them against their subtasks.
-  4. Comments by others since `since` on issues where I'm assignee, reporter or watcher (`(assignee = currentUser() OR reporter = currentUser() OR watcher = currentUser()) AND updated >= "<since>"`, then `listJiraIssueComments` on those). Return `key | author | time | first 120 characters`, and mark comments that mention me or ask a question nobody has answered.
-- **Mail, Teams and calendar subagent** (when the Microsoft 365 connector exists). Give it the user's email (`get_me`), the `timezone`, the `since` window and a lookback of 5 workdays, and ask it to page every search until there is no `nextOffset`, and to return compact lines only:
-  1. **Mail waiting for me:** `outlook_email_search` with `recipient` = my email and `afterDateTime` = the lookback; then my sent mail (`sender` = my email) for the same range. A thread is pending when someone else wrote last and it expects something from me (a question, a request, I'm in To rather than CC, or it names me). Skip newsletters, notifications and automated senders (Jira, GitHub, CI, calendar invites, no-reply). Also `flagStatus: "flagged"` (always pending). Return `received | from | subject | what they want, in a few words | new or overdue (older than one workday)`.
-  2. **Teams waiting for me:** `chat_message_search` with query `*`, `recipient` = my email and the lookback; plus my own messages (`sender` = my email) to know who wrote last in each chat; plus a search with my first name as query for channel mentions. Use each message's `id` (epoch ms) for its time. A conversation is pending when its last message is not mine and it is a 1:1, mentions me, or asks me something. Return `chat or channel | who | time of last message | what they want | new or overdue`.
-  3. **Today's calendar:** `outlook_calendar_search` with query `*`, today, `order: oldest`. Skip cancelled and declined events and `showAs: free`. Return `start–end | subject | organizer`, and say which one is the daily.
+Run `<report> init` (about 30 s). It writes today's folder with GitHub (`github_inbox.py`) and local activity (`activity.py`) and prints the folder, the windows, the Jira keys to fetch and the sources still to collect. If it prints `ERROR`, tell the user and stop.
 
-## 2. Cross-check
+## 2. Collect the four sources, in parallel
 
-- GitHub against Jira, by the ticket key in each PR branch or title. Jira keys: `jira.projects`, or any `ABC-123`.
-- Merge duplicates: a PR that is both waiting for my review and mentions me appears once.
-- Age everything in workdays. Overdue = waiting for me for more than one workday.
+Launch one subagent per source in a single message: **jira**, **mail**, and **teams + calendar** (one subagent for both). Give each exactly this, with nothing added about what to look for:
 
-## 3. Jira board checks
+> Run `<report> schema <source>` and follow its instructions exactly, read-only. The inputs are in `<folder>/context.json`. The user's language is `<language>`. Write the file with the Write tool, then run `<report> check` and fix every problem it lists for your source. Reply with one line per source: item count, pages read, anything that failed.
 
-Flag only what is actually inconsistent, each with the fix you propose:
+If this session has no Atlassian connector, write `<folder>/jira.json` yourself as `{"source": "jira", "status": "unavailable", "reason": "no Atlassian connector"}` instead of launching that subagent. The same for mail, teams and calendar without the Microsoft 365 connector.
 
-| Situation | Proposed fix |
-|---|---|
-| A PR of mine is open for the ticket but its status is still To Do / In Progress | Move to the review status of its workflow |
-| Its PR was merged but the ticket still shows In Progress / In Review | Move to the next status after review (as the team's workflow names it) |
-| Work exists (branch, worktree, commits, Claude sessions) but the ticket is To Do or not assigned to me | Move to In Progress / assign it to me |
-| In Progress with no activity in 2+ workdays (no commits, edits, PR updates or Jira changes) | Ask: blocked? Then flag it or add a comment with the impediment |
-| Every subtask is done but the story is still open, or a subtask is in progress while its story is To Do | Move the story |
-| Time spent above the original estimate, or remaining is 0 while the ticket is open | Update the remaining estimate |
-| Due date passed, or the sprint ends within 2 workdays with the ticket not started | Raise it in the daily |
-| A comment from someone else asks me something and nobody answered | Answer it (in the summary, not now) |
+## 3. Render
 
-Get the exact status names from the issue's transitions (find the operation with `discover`) before proposing a move.
+Run `<report> render --lang <es|en>` (the user's language; `en` for any other).
+
+- If it prints `NOT READY`, send each listed problem back to the subagent of that source (SendMessage) and render again. After two failed rounds for a source, write it as `unavailable` with the reason and render again. Never skip this loop.
+- It also writes `fixes.json` with the numbered Jira fixes.
 
 ## 4. Answer
 
-Use these sections, in this order, and skip any that is empty:
-
-1. **First things** — at most 5 actions for today, in priority order: things blocking others first (reviews requested from me, replies others wait for, my PRs with `TODO`), then my own work. One line each, with the link or key.
-2. **PRs** — three short groups: *to review* (repo#n, author, age, direct or via team), *follow-ups* (what changed), *mine* (only the ones with `TODO`, plus one line `N waiting on others`). Old PRs (idle 30+ days): one line with the count and the keys, suggesting to close or revive them.
-3. **Jira** — the inconsistencies from step 3, one line each with the fix, and the unanswered comments.
-4. **Mail and Teams** — pending items, overdue first: who, what they want, since when.
-5. **Today** — the meetings in one or two lines, with the daily's time.
-6. **Daily script** (below).
-
-Finish with the questions in one go: whether to apply the Jira fixes (list them by number), and whether to start a review (`/dev-flow:review-pr <n>`).
+1. Print everything the render printed **above** the `<!--` line, exactly as it is.
+2. Add **the daily script** (below), written only from the facts **below** the `<!--` line. Never show those facts as they are.
+3. End with one question: which Jira fixes to apply (by number, or none), and whether to start a review (`/dev-flow:review-pr <n>`).
 
 ### Daily script
 
-Draft what the user will say at the daily scrum, in their language, following Scrum:
+What the user will say at the daily scrum, in their language, following Scrum: for the team, not a report for a manager. 4–6 short bullets, under a minute:
 
-- It's for the team, not a report for a manager: progress towards the **sprint goal** (name it if known), what I need from others, and impediments. Under a minute to say: 4–6 short bullets.
-- **Yesterday:** what moved the sprint forward, by ticket (from `activity.py`, PRs, reviews done and Jira changes). Group small things; skip meetings.
-- **Today:** what I'll finish before starting anything new (*stop starting, start finishing*): reviews others wait for, my PRs close to merging, then the next ticket.
-- **Impediments / I need:** PRs waiting for review for over a day (name who could review), failing CI I can't fix myself, unanswered questions blocking me, overdue tickets. Say "none" if there are none.
-- **After the daily:** topics that need a longer talk with someone specific, so they don't take the daily's time.
+- **Sprint goal** (one line, if the facts have one) and the release phase if the cut is close.
+- **Yesterday:** what moved the sprint forward, by ticket, from `yesterday`. Group small things; skip meetings and reviews unless they unblocked someone.
+- **Today:** finish before starting (*stop starting, start finishing*): the `first things`, then the `in progress` ticket closest to done.
+- **Impediments / I need:** from `possible impediments`, naming who could help. "None" if empty.
+- **After the daily:** topics for a longer talk with someone specific, if any.
 
-Mark with `(?)` anything the user should confirm, such as what they plan to do today if the evidence doesn't say.
+Mark with `(?)` anything the facts don't confirm.
 
-## 5. Apply Jira fixes (only after the OK)
+## 5. Apply Jira fixes (only the approved numbers)
 
-Apply only the fixes the user approved: `transitionJiraIssue` for status changes, `editJiraIssue` for estimates, assignee or flag, `addOrEditJiraIssueComment` for comments (in the user's language; show the text first). Report each result in one line, and any failure verbatim.
+Read `<folder>/fixes.json`. For each approved number:
+
+- `transition`: get the issue's transitions (find the operation with `discover`), pick the one that leads to `target`, and run `transitionJiraIssue`. If no transition leads there, say so; don't pick another.
+- `assign`, `estimate`: `editJiraIssue` (assignee = the accountId in `jira.json`; for the estimate, ask the user the new remaining time first).
+- `ask`, `raise`: these are prompts for the user, not Jira changes. If they want a comment, show its text first, then `addOrEditJiraIssueComment`.
+
+Report one line per fix, with any failure verbatim.
 
 # Repo mode
 

@@ -1,0 +1,838 @@
+#!/usr/bin/env python3
+"""morning_report.py init | schema <source> | check | render [--lang es|en] [--date YYYY-MM-DD]
+
+The deterministic part of good-morning. Every run of the skill goes through it:
+
+  init            computes the windows, runs github_inbox.py and activity.py, and writes
+                  github.json, activity.txt, activity.json and context.json in today's
+                  folder (~/.cache/dev-flow/morning/<date>). Prints the folder, the windows,
+                  the Jira keys to fetch and the files still missing.
+  schema <src>    prints exactly how to collect a source (jira, mail, teams, calendar) and
+                  the JSON shape to write. Give it verbatim to the subagent that collects it.
+  check           validates every file. Exits 1 and lists what is missing or wrong.
+  render          runs check, then applies every rule (Jira board, release risk, pending
+                  mail and Teams, priorities) and prints the summary, followed by the facts
+                  for the daily script. Also writes fixes.json (the numbered Jira fixes).
+
+A source may be {"status": "unavailable", "reason": "..."} when its connector is missing;
+the summary then says so in its coverage line."""
+import datetime as dt, json, os, re, subprocess, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import config
+from github_inbox import DAYS, key_regex, keys_in, workday_start, zone_of
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SOURCES = ["github", "activity", "jira", "mail", "teams", "calendar"]
+COLLECTED = ["jira", "mail", "teams", "calendar"]
+CAP = 5
+
+# ---------------------------------------------------------------- dates
+
+
+def cfg_and_zone():
+    cfg = config.load()
+    return cfg, zone_of(cfg)
+
+
+def is_workday(cfg, day):
+    return bool((cfg.get("workday") or {}).get(DAYS[day.weekday()]))
+
+
+def workdays_between(cfg, a, b):
+    """Workdays after date a up to and including date b (negative if b < a)."""
+    if b < a:
+        return -workdays_between(cfg, b, a)
+    n, d = 0, a
+    while d < b:
+        d += dt.timedelta(days=1)
+        n += is_workday(cfg, d)
+    return n
+
+
+def ts(text):
+    if not text:
+        return None
+    text = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", str(text).replace("Z", "+00:00"))
+    return dt.datetime.fromisoformat(text)
+
+
+def as_date(text):
+    return dt.date.fromisoformat(str(text)[:10]) if text else None
+
+
+def folder(day):
+    return os.path.join(os.path.expanduser("~"), ".cache", "dev-flow", "morning", day.isoformat())
+
+
+def load(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+# ---------------------------------------------------------------- release calendar
+
+
+def release_phase(cfg, today):
+    """Where today falls in the release calendar (config releases.calendar)."""
+    cal = sorted((cfg.get("releases") or {}).get("calendar") or [], key=lambda r: r["regression_start"])
+    if not cal:
+        return None
+    for r in cal:
+        end = as_date(r.get("deploy") or r["regression_end"])
+        if today <= end:
+            cut = as_date(r["regression_start"])
+            if today < cut:
+                phase = "sprint"
+            elif today <= as_date(r["regression_end"]):
+                phase = "regression"
+            else:
+                phase = "deploy"
+            return {**r, "phase": phase, "workdays_to_cut": workdays_between(cfg, today, cut),
+                    "branch": (cfg.get("releases") or {}).get("branch") or "develop"}
+    return {"phase": "none", "last": cal[-1]["version"]}
+
+
+def release_for(cfg, merged_day):
+    """The release a change merged into the release branch on merged_day goes into."""
+    cal = sorted((cfg.get("releases") or {}).get("calendar") or [], key=lambda r: r["regression_start"])
+    for r in cal:
+        if merged_day < as_date(r["regression_start"]):
+            return r
+    return None
+
+
+# ---------------------------------------------------------------- activity
+
+
+SECTION = re.compile(r"^#{1,3} ")
+
+
+def parse_activity(text, regex):
+    """Per ticket: the days with my own work, and yesterday-style counts per day."""
+    tickets = {}
+    kind = None
+    for line in text.splitlines():
+        if SECTION.match(line):
+            low = line.lower()
+            if "commits (" in low and "github" not in low:
+                kind = "commit"
+            elif "worktree activity" in low:
+                kind = "worktree"
+            elif low.startswith("# files edited"):
+                kind = "edit"
+            elif low.startswith("# claude code sessions"):
+                kind = "session"
+            elif "my prs active" in low:
+                kind = "pr"
+            elif "reviews i submitted" in low:
+                kind = "review"
+            elif "my commits on github" in low:
+                kind = "gh_commit"
+            elif line.startswith("# "):
+                kind = None
+            continue
+        if not kind or not re.match(r"\d{4}-\d{2}-\d{2}", line):
+            continue
+        if "bulk:" in line or "reset: moving to HEAD" in line:
+            continue
+        parts = line.split("|")
+        day = line[:10]
+        if kind == "pr":
+            keys = keys_in(regex, parts[3] if len(parts) > 3 else "") or keys_in(regex, parts[2] if len(parts) > 2 else "")[:1]
+            detail = parts[-1]
+        elif kind == "review":
+            keys = keys_in(regex, parts[3] if len(parts) > 3 else "")[:1] or keys_in(regex, parts[2] if len(parts) > 2 else "")[:1]
+            detail = f"{parts[1]} @{parts[4]} {parts[5]}" if len(parts) > 5 else line
+        else:
+            keys = keys_in(regex, *parts[1:3])
+            detail = parts[2] if kind == "commit" and len(parts) > 2 else ""
+        for key in keys[:1] if kind in ("commit", "worktree", "edit", "session") else keys:
+            t = tickets.setdefault(key, {"days": {}, "review_only": True})
+            d = t["days"].setdefault(day, {"commit": 0, "edit": 0, "session": 0, "pr": 0, "review": 0, "worktree": 0, "gh_commit": 0, "subjects": []})
+            d[kind] += 1
+            if kind != "review":
+                t["review_only"] = False
+            if detail and detail not in d["subjects"] and len(d["subjects"]) < 3:
+                d["subjects"].append(detail.strip()[:100])
+    return tickets
+
+
+# ---------------------------------------------------------------- init
+
+
+def run_init(args):
+    cfg, zone = cfg_and_zone()
+    now = dt.datetime.now(zone)
+    today = now.date()
+    out = folder(today)
+    os.makedirs(out, exist_ok=True)
+    since = workday_start(cfg, zone, 1)
+    lookback = workday_start(cfg, zone, 5)
+    activity_from = workday_start(cfg, zone, 3).date()
+    py = sys.executable or "python3"
+    gh = subprocess.Popen([py, os.path.join(HERE, "github_inbox.py"), "--since", since.isoformat(), "--json", os.path.join(out, "github.json")],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    with open(os.path.join(out, "activity.txt"), "w", encoding="utf-8") as f:
+        act = subprocess.Popen([py, os.path.join(HERE, "activity.py"), activity_from.isoformat(), today.isoformat()],
+                               stdout=f, stderr=subprocess.PIPE, text=True)
+        _, act_err = act.communicate()
+    _, gh_err = gh.communicate()
+    problems = []
+    if gh.returncode != 0:
+        problems.append(f"github_inbox.py failed: {gh_err.strip()[:300]}")
+    if act.returncode != 0:
+        problems.append(f"activity.py failed: {act_err.strip()[:300]}")
+    regex = key_regex(cfg)
+    with open(os.path.join(out, "activity.txt"), encoding="utf-8") as f:
+        tickets = parse_activity(f.read(), regex)
+    with open(os.path.join(out, "activity.json"), "w", encoding="utf-8") as f:
+        json.dump({"from": activity_from.isoformat(), "to": today.isoformat(), "tickets": tickets}, f, ensure_ascii=False, indent=1)
+
+    keys = []
+    if os.path.isfile(os.path.join(out, "github.json")):
+        g = load(os.path.join(out, "github.json"))
+        for pr in g.get("mine", []) + g.get("my_merged", []):
+            keys += pr["keys"][:1]
+    keys += [k for k, t in tickets.items() if not t["review_only"]]
+    keys = sorted(set(keys))
+    context = {
+        "today": today.isoformat(), "now": now.isoformat(), "timezone": cfg.get("timezone"),
+        "since": since.isoformat(), "lookback": lookback.isoformat(),
+        "previous_workday": since.date().isoformat(), "activity_from": activity_from.isoformat(),
+        "jira_site": (cfg.get("jira") or {}).get("site"), "jira_projects": (cfg.get("jira") or {}).get("projects") or [],
+        "jira_keys": keys, "release": release_phase(cfg, today),
+    }
+    with open(os.path.join(out, "context.json"), "w", encoding="utf-8") as f:
+        json.dump(context, f, ensure_ascii=False, indent=1)
+    print(f"folder: {out}")
+    for k in ("today", "since", "lookback", "previous_workday"):
+        print(f"{k}: {context[k]}")
+    print(f"jira_keys: {', '.join(keys) or '(none)'}")
+    rel = context["release"]
+    if rel and rel.get("phase") not in (None, "none"):
+        print(f"release: {rel['version']} · phase {rel['phase']} · cut {rel['regression_start']} · deploy {rel.get('deploy')}")
+    for p in problems:
+        print(f"ERROR: {p}")
+    missing = [s for s in COLLECTED if not os.path.isfile(os.path.join(out, f"{s}.json"))]
+    print(f"to collect: {', '.join(missing) or 'nothing'} (morning_report.py schema <source>)")
+    sys.exit(1 if problems else 0)
+
+
+# ---------------------------------------------------------------- schemas (how to collect each source)
+
+
+SCHEMAS = {
+"jira": """Collect Jira for the morning summary. Read-only: change nothing.
+Inputs (from context.json in the folder): jira_site, jira_projects, jira_keys, since, timezone.
+
+1. cloudId: getAccessibleAtlassianResources (the one for jira_site). accountId: atlassianUserInfo.
+2. Board: searchJiraIssuesUsingJql, view "evidence", maxResults 100, paging with nextPageToken until isLast:
+   assignee = currentUser() AND (sprint in openSprints() OR statusCategory = "In Progress") AND project in (<jira_projects>)
+   (drop the project clause when jira_projects is empty). Fields: summary,status,issuetype,parent,updated,duedate,
+   timetracking,timeoriginalestimate,timeestimate,timespent,subtasks,assignee. Seconds come from timetracking
+   (originalEstimateSeconds, remainingEstimateSeconds, timeSpentSeconds) when the time* fields are missing.
+   in_sprint: true for the issues the same search returns with only `sprint in openSprints()`.
+3. Extra keys: the same search with key in (<jira_keys>) for every key not returned in step 2 (in batches of 50).
+4. Parents: the same fields for the parent of every issue from steps 2–3 that is not already in the list.
+5. Comments: searchJiraIssuesUsingJql with
+   (assignee = currentUser() OR reporter = currentUser() OR watcher = currentUser()) AND updated >= "<since date>"
+   then listJiraIssueComments for each of those issues. Keep comments created at or after `since`.
+6. Sprint: find the board's active sprint with discover (e.g. "active sprint of a board"; the board from the
+   project of the board issues) and keep its name, goal and end date. If no operation gives it, sprint: null.
+7. When a response is large, it is saved to a file: extract the fields with jq or python, don't read it whole.
+Write <folder>/jira.json with the Write tool:
+{
+  "source": "jira", "status": "ok", "complete": true, "pages": <search pages read>,
+  "account_id": "...",
+  "sprint": {"name": "...", "goal": "... or null", "end": "YYYY-MM-DD or null"} or null,
+  "issues": [ {"key": "ABC-1", "summary": "...", "type": "Subtarea", "status": "Work in progress",
+               "status_category": "new|indeterminate|done", "assignee_me": true, "in_sprint": true,
+               "parent": "ABC-0 or null", "updated": "ISO datetime", "due": "YYYY-MM-DD or null",
+               "estimate_s": 3600 or null, "remaining_s": 0 or null, "spent_s": 7200 or null,
+               "subtasks": [{"key": "ABC-2", "status": "...", "status_category": "..."}]} ],
+  "comments": [ {"key": "ABC-1", "author": "Name", "created": "ISO datetime", "text": "first 200 characters",
+                 "by_me": false, "addressed_to_me": true, "answered": false} ]
+}
+issues holds steps 2, 3 and 4 (parents too, with assignee_me as it is). addressed_to_me: it asks or requests something from me (mentions me, or asks the assignee
+while I'm the assignee), and not from someone else it mentions. answered: a later comment by me exists on that issue. complete: true only after every
+page of every search was read. If the Atlassian connector is missing write
+{"source": "jira", "status": "unavailable", "reason": "..."}.""",
+
+"mail": """Collect Outlook mail waiting for the user. Read-only: never send, move or mark anything.
+Inputs (from context.json): lookback, since, timezone. Get the user's email with get_me.
+
+1. Received: outlook_email_search with recipient = <my email>, afterDateTime = <lookback>, limit 25, offset 0,
+   then every page while the response has nextOffset.
+2. Sent: outlook_email_search with sender = <my email>, the same afterDateTime, every page.
+3. Flagged: outlook_email_search with flagStatus "flagged", every page (any date).
+4. Group received mail by conversation (subject without RE:/FW:/RV: prefixes, plus the people). For each
+   conversation keep only its latest received message. last_from_me: I sent a message in that conversation
+   after it. automated: newsletters, notifications, no-reply senders, Jira, GitHub, CI, calendar invites
+   and replies to invites. expects_reply: the latest message asks me something, requests an action from me,
+   has me in To (not only CC) with a question, or names me.
+Write <folder>/mail.json:
+{
+  "source": "mail", "status": "ok", "complete": true, "pages": <pages read>, "me": "<email>",
+  "items": [ {"received": "ISO datetime with offset", "from": "Name", "subject": "...",
+              "automated": false, "last_from_me": false, "flagged": false, "expects_reply": true,
+              "ask": "what they want from me, in a few words, in the user's language"} ]
+}
+One item per conversation (automated ones included, marked). complete: true only after every page.
+If the Microsoft 365 connector is missing: {"source": "mail", "status": "unavailable", "reason": "..."}.""",
+
+"teams": """Collect Teams conversations waiting for the user. Read-only: never send anything.
+Inputs (from context.json): lookback, since, timezone. Get the user's email and name with get_me.
+
+1. To me: chat_message_search with query "*", recipient = <my email>, afterDateTime = <lookback>, limit 25,
+   offset 0, then every page while the response has nextOffset.
+2. From me: the same with sender = <my email> instead of recipient, every page.
+3. Channel mentions: chat_message_search with query = "\"<my full display name>\"" (in double quotes, as a mention
+   renders it), afterDateTime = <lookback>, every page. Keep only channel posts from it (steps 1-2 cover chats).
+4. A message's real time is its id (epoch milliseconds), not createdDateTime. Convert it to the timezone.
+5. Group by conversation (chat or channel thread). For each one: who wrote last and when, whether that was me,
+   whether it mentions me, and whether its last messages from others ask me something or wait for me.
+Write <folder>/teams.json:
+{
+  "source": "teams", "status": "ok", "complete": true, "pages": <pages read>,
+  "items": [ {"chat": "name or people", "kind": "oneOnOne|group|meeting|channel", "last_at": "ISO datetime with offset",
+              "last_from": "Name", "last_from_me": false, "mentions_me": false, "expects_reply": true,
+              "ask": "what they want from me, in a few words, in the user's language"} ]
+}
+One item per conversation with activity in the window. complete: true only after every page.
+If the Microsoft 365 connector is missing: {"source": "teams", "status": "unavailable", "reason": "..."}.""",
+
+"calendar": """Collect today's calendar. Read-only.
+Inputs (from context.json): today, timezone.
+
+1. outlook_calendar_search with query "*", afterDateTime = <today> 00:00, beforeDateTime = <today> 23:59,
+   order "oldest", limit 25, every page while the response has nextOffset.
+Write <folder>/calendar.json:
+{
+  "source": "calendar", "status": "ok", "complete": true, "pages": <pages read>,
+  "events": [ {"start": "ISO datetime with offset", "end": "ISO datetime with offset", "subject": "...",
+               "organizer": "Name", "cancelled": false, "response": "accepted|tentativelyAccepted|declined|notResponded|organizer|none",
+               "show_as": "busy|tentative|free|oof|workingElsewhere", "all_day": false} ]
+}
+Include every event as it comes (the script filters). Convert times to the timezone.
+If the Microsoft 365 connector is missing: {"source": "calendar", "status": "unavailable", "reason": "..."}.""",
+}
+
+REQUIRED = {
+    "jira": {"issues": {"key": str, "summary": str, "status": str, "status_category": str, "assignee_me": bool, "updated": str},
+             "comments": {"key": str, "author": str, "created": str, "by_me": bool, "addressed_to_me": bool, "answered": bool}},
+    "mail": {"items": {"received": str, "from": str, "subject": str, "automated": bool, "last_from_me": bool,
+                       "flagged": bool, "expects_reply": bool, "ask": str}},
+    "teams": {"items": {"chat": str, "kind": str, "last_at": str, "last_from": str, "last_from_me": bool,
+                        "mentions_me": bool, "expects_reply": bool, "ask": str}},
+    "calendar": {"events": {"start": str, "end": str, "subject": str, "cancelled": bool, "response": str, "show_as": str}},
+}
+
+
+def run_schema(args):
+    if not args or args[0] not in SCHEMAS:
+        sys.exit(f"usage: morning_report.py schema {'|'.join(SCHEMAS)}")
+    cfg, zone = cfg_and_zone()
+    print(f"Folder: {folder(dt.datetime.now(zone).date())}\n")
+    print(SCHEMAS[args[0]])
+
+
+# ---------------------------------------------------------------- check
+
+
+def validate(out):
+    problems, data = [], {}
+    if not os.path.isfile(os.path.join(out, "context.json")):
+        return [f"context.json missing: run morning_report.py init"], data
+    data["context"] = load(os.path.join(out, "context.json"))
+    for src in SOURCES:
+        path = os.path.join(out, f"{src}.json")
+        if not os.path.isfile(path):
+            problems.append(f"{src}: missing ({'morning_report.py schema ' + src if src in COLLECTED else 'run init again'})")
+            continue
+        try:
+            d = load(path)
+        except Exception as e:
+            problems.append(f"{src}: not valid JSON ({e})")
+            continue
+        data[src] = d
+        if src not in COLLECTED:
+            continue
+        if d.get("status") == "unavailable":
+            if not d.get("reason"):
+                problems.append(f"{src}: unavailable without a reason")
+            continue
+        if d.get("status") != "ok":
+            problems.append(f"{src}: status must be ok or unavailable")
+        if d.get("complete") is not True:
+            problems.append(f"{src}: complete is not true: read every page, then set it")
+        if not isinstance(d.get("pages"), int) or d["pages"] < 1:
+            problems.append(f"{src}: pages must be the number of pages read (>= 1)")
+        for field, shape in REQUIRED[src].items():
+            items = d.get(field)
+            if not isinstance(items, list):
+                problems.append(f"{src}: {field} must be a list")
+                continue
+            for i, item in enumerate(items):
+                for name, typ in shape.items():
+                    if not isinstance(item.get(name), typ):
+                        problems.append(f"{src}: {field}[{i}].{name} must be {typ.__name__}")
+                        break
+                for name in ("received", "last_at", "start", "end", "created", "updated"):
+                    if name in shape and isinstance(item.get(name), str):
+                        try:
+                            ts(item[name])
+                        except ValueError:
+                            problems.append(f"{src}: {field}[{i}].{name} is not an ISO datetime")
+                if len(problems) > 30:
+                    return problems, data
+    return problems, data
+
+
+def run_check(args):
+    cfg, zone = cfg_and_zone()
+    out = folder(dt.date.fromisoformat(args[args.index("--date") + 1]) if "--date" in args else dt.datetime.now(zone).date())
+    problems, _ = validate(out)
+    if problems:
+        print("\n".join(f"- {p}" for p in problems))
+        sys.exit(1)
+    print("ok")
+
+
+# ---------------------------------------------------------------- labels
+
+L = {
+"es": {
+    "title": "Buenos días", "first": "Lo primero", "prs": "PRs", "to_review": "Para revisar", "followups": "Seguimiento",
+    "mine": "Tuyas con tareas", "waiting_others": "{n} más tuyas esperando a otros", "stale": "Paradas {d}+ días: {list} (¿cerrar o retomar?)",
+    "mentioned": "Te mencionan", "story_moves": "Mergeado en tus ramas story", "jira": "Jira", "fixes": "Arreglos propuestos",
+    "unanswered": "Comentarios sin responder", "comms": "Correo y Teams", "today": "Hoy", "no_meetings": "sin reuniones",
+    "release": "Release", "coverage": "Cobertura", "more": "+{n} más", "direct": "directa", "team": "vía equipo",
+    "rereview": "re-revisión", "old": "{a}", "overdue": "atrasado", "new": "nuevo", "unavailable": "no disponible",
+    "mail": "correo", "teams_l": "Teams", "issues_gh": "Issues de GitHub asignadas",
+    "phase_sprint": "{v}: corte de {b} el {cut} (en {n} días laborables) · regresión {rs}–{re} · despliegue {dep}",
+    "phase_regression": "{v} en regresión hasta el {re} (despliegue {dep}). Lo que entre ahora en {b} va a la siguiente release",
+    "phase_deploy": "{v} regresionada, despliegue el {dep}",
+    "phase_none": "El calendario de releases acaba en {last}: actualízalo en la config",
+    "risk_title": "⚠️ En {b} sin probar",
+    "risk_line": "{key} ({status}) · en {b} desde {when} · entra en {rel}{mine}",
+    "risk_open": "{pr} va a {b}: si se mergea antes del {cut} sin probar, entra en {v}",
+    "risk_none": "Nada tuyo en {b} sin probar",
+    "fix_move": "{key} ({status}) → {target}: {why}", "fix_start": "{key} ({status}) → {target}: {why}",
+    "why_pr_open": "tiene la PR {pr} abierta", "why_merged": "su PR {pr} está mergeada",
+    "why_work": "hay trabajo tuyo ({days})", "why_parent_progress": "tiene subtareas en curso",
+    "why_children_done": "todas sus subtareas están terminadas", "fix_assign": "{key} no está asignado a ti y has trabajado en él ({days}): ¿asignártelo?",
+    "fix_stale": "{key} ({status}) sin actividad desde {last}: ¿bloqueado? Márcalo o comenta el impedimento",
+    "fix_estimate": "{key}: {spent} imputadas de {est} estimadas, quedan {rem}: actualiza la estimación restante",
+    "fix_due": "{key} venció el {due} y sigue en {status}: coméntalo en la daily",
+    "fix_sprint_end": "{key} sigue en {status} y el sprint acaba el {end}: coméntalo en la daily",
+    "fix_children_done": "{key} ({status}): {why}, ¿cerrarla o avanzarla?",
+    "next_status": "el siguiente estado",
+    "forgotten": "Asignadas a ti, fuera del sprint y sin movimiento en 30+ días ({n}): {list} · ¿cerrar, reasignar o devolver al backlog?",
+    "cov_gh": "GitHub ✓ {a} por revisar · {b} seguimiento · {c} tuyas",
+    "codes": {"fix_ci": "arreglar CI", "ci_running": "CI en curso", "conflicts": "resolver conflictos",
+              "answer_threads": "contestar {n} hilo(s) de revisión", "read_comments": "leer {n} comentario(s)",
+              "changes_requested": "cambios pedidos por {by}", "review_from": "revisión de {by}",
+              "no_reviewer": "sin revisor", "ready_to_merge": "aprobada, lista para mergear", "approved_by": "aprobada por {by}",
+              "new_commits": "commits nuevos desde tu revisión", "threads_answered": "{n} hilo(s) contestado(s)",
+              "new_comments": "{n} comentario(s) nuevo(s)", "you_requested_changes": "pediste cambios"},
+    "act_review": "Revisar {pr} de @{a}", "act_followup": "Mirar {pr}: {notes}", "act_mine": "{pr}: {todo}",
+    "act_comm": "Responder a {who} ({src}): {ask}", "act_jira_comment": "Responder en {key} a {who}",
+    "act_risk": "Probar o avisar: {key} está en {b} sin probar y entra en {rel}",
+    "facts": "Datos para el guion de la daily (no los muestres tal cual)",
+},
+"en": {
+    "title": "Good morning", "first": "First things", "prs": "PRs", "to_review": "To review", "followups": "Follow-ups",
+    "mine": "Yours with something to do", "waiting_others": "{n} more of yours waiting on others", "stale": "Idle {d}+ days: {list} (close or revive?)",
+    "mentioned": "Mentioning you", "story_moves": "Merged into your story branches", "jira": "Jira", "fixes": "Proposed fixes",
+    "unanswered": "Unanswered comments", "comms": "Mail and Teams", "today": "Today", "no_meetings": "no meetings",
+    "release": "Release", "coverage": "Coverage", "more": "+{n} more", "direct": "direct", "team": "via team",
+    "rereview": "re-review", "old": "{a}", "overdue": "overdue", "new": "new", "unavailable": "unavailable",
+    "mail": "mail", "teams_l": "Teams", "issues_gh": "GitHub issues assigned",
+    "phase_sprint": "{v}: {b} is cut on {cut} (in {n} workdays) · regression {rs}–{re} · deploy {dep}",
+    "phase_regression": "{v} in regression until {re} (deploy {dep}). What reaches {b} now goes to the next release",
+    "phase_deploy": "{v} regression done, deploy on {dep}",
+    "phase_none": "The release calendar ends at {last}: update it in the config",
+    "risk_title": "⚠️ In {b} and not tested",
+    "risk_line": "{key} ({status}) · in {b} since {when} · goes into {rel}{mine}",
+    "risk_open": "{pr} targets {b}: if merged before {cut} without testing, it goes into {v}",
+    "risk_none": "Nothing of yours in {b} untested",
+    "fix_move": "{key} ({status}) → {target}: {why}", "fix_start": "{key} ({status}) → {target}: {why}",
+    "why_pr_open": "its PR {pr} is open", "why_merged": "its PR {pr} is merged",
+    "why_work": "you worked on it ({days})", "why_parent_progress": "it has subtasks in progress",
+    "why_children_done": "all its subtasks are done", "fix_assign": "{key} isn't assigned to you and you worked on it ({days}): assign it to you?",
+    "fix_stale": "{key} ({status}) no activity since {last}: blocked? Flag it or comment the impediment",
+    "fix_estimate": "{key}: {spent} logged of {est} estimated, {rem} remaining: update the remaining estimate",
+    "fix_due": "{key} was due {due} and is still {status}: raise it at the daily",
+    "fix_sprint_end": "{key} is still {status} and the sprint ends {end}: raise it at the daily",
+    "fix_children_done": "{key} ({status}): {why}, close or move it?",
+    "next_status": "the next status",
+    "forgotten": "Assigned to you, outside the sprint and idle for 30+ days ({n}): {list} · close, reassign or send back to the backlog?",
+    "cov_gh": "GitHub ✓ {a} to review · {b} follow-ups · {c} yours",
+    "codes": {"fix_ci": "fix CI", "ci_running": "CI running", "conflicts": "resolve conflicts",
+              "answer_threads": "answer {n} review thread(s)", "read_comments": "read {n} comment(s)",
+              "changes_requested": "changes requested by {by}", "review_from": "review from {by}",
+              "no_reviewer": "no reviewer", "ready_to_merge": "approved, ready to merge", "approved_by": "approved by {by}",
+              "new_commits": "new commits since your review", "threads_answered": "{n} thread(s) answered",
+              "new_comments": "{n} new comment(s)", "you_requested_changes": "you requested changes"},
+    "act_review": "Review {pr} by @{a}", "act_followup": "Check {pr}: {notes}", "act_mine": "{pr}: {todo}",
+    "act_comm": "Reply to {who} ({src}): {ask}", "act_jira_comment": "Reply on {key} to {who}",
+    "act_risk": "Test or warn: {key} is in {b} untested and goes into {rel}",
+    "facts": "Facts for the daily script (don't show them as they are)",
+},
+}
+
+WEEK = {"es": ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"], "en": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]}
+
+
+def fmt_day(lang, d):
+    d = as_date(d) if not isinstance(d, dt.date) else d
+    return f"{WEEK[lang][d.weekday()]} {d.day}/{d.month}" if d else "?"
+
+
+def code(lang, item):
+    by = ", ".join(item.get("by") or [])
+    return L[lang]["codes"].get(item["code"], item["code"]).format(n=item.get("n"), by=by)
+
+
+def pr_ref(pr):
+    return f"{pr['repo']}#{pr['number']}"
+
+
+def ago(now, when):
+    if not when:
+        return "?"
+    hours = (now - when).total_seconds() / 3600
+    return f"{max(int(hours), 0)}h" if hours < 48 else f"{int(hours // 24)}d"
+
+
+def hm(seconds):
+    if seconds is None:
+        return "?"
+    h, m = divmod(int(seconds) // 60, 60)
+    return f"{h}h{m:02d}" if m else f"{h}h"
+
+
+def capped(lang, lines, cap=CAP):
+    shown = lines[:cap]
+    if len(lines) > cap:
+        shown.append(L[lang]["more"].format(n=len(lines) - cap))
+    return shown
+
+
+# ---------------------------------------------------------------- Jira flow
+
+
+def flow_for(cfg, key):
+    flows = (cfg.get("jira") or {}).get("flow") or {}
+    return flows.get(key.split("-")[0]) or flows.get("default") or {}
+
+
+def position(flow, status):
+    order = [s.lower() for s in flow.get("order") or []]
+    return order.index(status.lower()) if status and status.lower() in order else None
+
+
+def before(flow, status, target):
+    """True if status comes before target in the project's flow (None: unknown)."""
+    a, b = position(flow, status), position(flow, target)
+    return None if a is None or b is None else a < b
+
+
+def tested(flow, issue):
+    if issue["status_category"] == "done":
+        return True
+    target = flow.get("tested")
+    if not target:
+        return None
+    b = before(flow, issue["status"], target)
+    return None if b is None else not b
+
+
+# ---------------------------------------------------------------- render
+
+
+def run_render(args):
+    cfg, zone = cfg_and_zone()
+    lang = args[args.index("--lang") + 1] if "--lang" in args else "en"
+    lang = lang if lang in L else "en"
+    t = L[lang]
+    now = dt.datetime.now(zone)
+    today = dt.date.fromisoformat(args[args.index("--date") + 1]) if "--date" in args else now.date()
+    out = folder(today)
+    problems, data = validate(out)
+    if problems:
+        print("NOT READY. Fix these and run render again:")
+        print("\n".join(f"- {p}" for p in problems))
+        sys.exit(1)
+    ctx, gh, act = data["context"], data["github"], data["activity"]["tickets"]
+    since = ts(ctx["since"])
+    ok = {s: data[s].get("status") == "ok" for s in COLLECTED}
+    jira = data["jira"] if ok["jira"] else {"issues": [], "comments": [], "sprint": None}
+    issues = {i["key"]: i for i in jira.get("issues", [])}
+    branch = gh.get("release_branch") or "develop"
+    rel = ctx.get("release")
+    lines = []
+
+    # ---- release
+    risk_items, risk_open = [], []
+    if rel and rel.get("phase") and rel["phase"] != "none":
+        v, dep = rel["version"], fmt_day(lang, rel.get("deploy")) if rel.get("deploy") else "?"
+        phase_text = t[f"phase_{rel['phase']}"].format(v=v, b=branch, cut=fmt_day(lang, rel["regression_start"]),
+                                                      n=rel["workdays_to_cut"], rs=fmt_day(lang, rel["regression_start"]),
+                                                      re=fmt_day(lang, rel["regression_end"]), dep=dep)
+    elif rel and rel.get("phase") == "none":
+        phase_text = t["phase_none"].format(last=rel["last"])
+    else:
+        phase_text = None
+    seen_keys = set()
+    for pr in gh.get("my_merged", []):
+        when = pr.get("in_release_branch")
+        key = (pr["keys"] or [None])[0]
+        if not when or not key or key in seen_keys:
+            continue
+        seen_keys.add(key)
+        issue = issues.get(key)
+        if not issue:
+            continue
+        flow = flow_for(cfg, key)
+        if tested(flow, issue) is not False:
+            continue
+        r = release_for(cfg, as_date(when))
+        if r and as_date(r.get("deploy") or r["regression_end"]) < today:
+            continue  # already released
+        risk_items.append({"key": key, "status": issue["status"], "when": when, "release": r["version"] if r else "?", "pr": pr_ref(pr)})
+    if rel and rel.get("phase") == "sprint" and rel["workdays_to_cut"] <= 3:
+        for pr in gh.get("mine", []):
+            if pr["base"] == branch and not pr["draft"]:
+                risk_open.append(pr)
+
+    # ---- Jira checks
+    fixes = []
+
+    def fix(kind, text, key, target=None):
+        fixes.append({"n": len(fixes) + 1, "kind": kind, "key": key, "target": target, "text": text})
+
+    open_by_key, merged_by_key = {}, {}
+    for pr in gh.get("mine", []):
+        if pr["keys"]:
+            open_by_key.setdefault(pr["keys"][0], pr)
+    for pr in gh.get("my_merged", []):
+        if pr["keys"]:
+            merged_by_key.setdefault(pr["keys"][0], pr)
+    two_back = workday_start(cfg, zone, 2).date()
+    forgotten = []
+    for key, issue in issues.items():
+        if issue["status_category"] == "done":
+            continue
+        flow = flow_for(cfg, key)
+        status = issue["status"]
+        mine = issue.get("assignee_me")
+        work_days = sorted(d for d, x in act.get(key, {}).get("days", {}).items()
+                           if any(x[k] for k in ("commit", "edit", "session", "pr", "gh_commit")))
+        pr_open, pr_merged = open_by_key.get(key), merged_by_key.get(key)
+        if mine and pr_open and not pr_open["draft"] and flow.get("review") and before(flow, status, flow["review"]):
+            fix("transition", t["fix_move"].format(key=key, status=status, target=flow["review"], why=t["why_pr_open"].format(pr=pr_ref(pr_open))), key, flow["review"])
+        elif mine and pr_merged and not pr_open and flow.get("merged") and before(flow, status, flow["merged"]):
+            fix("transition", t["fix_move"].format(key=key, status=status, target=flow["merged"], why=t["why_merged"].format(pr=pr_ref(pr_merged))), key, flow["merged"])
+        elif (work_days or pr_open) and (issue["status_category"] == "new" or (flow.get("start") and before(flow, status, flow["start"]))):
+            target = flow.get("start") or t["next_status"]
+            why = t["why_pr_open"].format(pr=pr_ref(pr_open)) if pr_open else t["why_work"].format(days=", ".join(fmt_day(lang, d) for d in work_days[-3:]))
+            fix("transition", t["fix_start"].format(key=key, status=status, target=target, why=why), key, flow.get("start"))
+        if not mine and work_days and not issue.get("subtasks"):
+            fix("assign", t["fix_assign"].format(key=key, days=", ".join(fmt_day(lang, d) for d in work_days[-3:])), key)
+        last = max([as_date(d) for d in work_days] + [as_date(issue["updated"])] +
+                   ([as_date(pr_open["updated"])] if pr_open else []), default=None)
+        if mine and not issue.get("in_sprint") and last and workdays_between(cfg, last, today) > 30:
+            forgotten.append(key)
+            continue
+        if mine and issue["status_category"] == "indeterminate" and not issue.get("subtasks"):
+            started = not flow.get("start") or before(flow, status, flow["start"]) is False
+            in_dev = not flow.get("review") or before(flow, status, flow["review"]) is not False
+            if started and in_dev and last and last < two_back:
+                fix("ask", t["fix_stale"].format(key=key, status=status, last=fmt_day(lang, last)), key)
+        est, rem, spent = issue.get("estimate_s"), issue.get("remaining_s"), issue.get("spent_s")
+        developing = issue["status_category"] == "indeterminate" and (not flow.get("review") or before(flow, status, flow["review"]) is not False)
+        if mine and developing and est and spent and (spent > est or rem == 0):
+            fix("estimate", t["fix_estimate"].format(key=key, spent=hm(spent), est=hm(est), rem=hm(rem)), key)
+        if mine and issue.get("due") and as_date(issue["due"]) < today:
+            fix("raise", t["fix_due"].format(key=key, due=fmt_day(lang, issue["due"]), status=status), key)
+        sprint_end = as_date((jira.get("sprint") or {}).get("end"))
+        if mine and issue.get("in_sprint") and sprint_end and issue["status_category"] == "new" and 0 <= workdays_between(cfg, today, sprint_end) <= 2:
+            fix("raise", t["fix_sprint_end"].format(key=key, status=status, end=fmt_day(lang, sprint_end)), key)
+        subs = issue.get("subtasks") or []
+        if subs and all(s.get("status_category") == "done" for s in subs) and mine:
+            fix("ask", t["fix_children_done"].format(key=key, status=status, why=t["why_children_done"]), key)
+        elif subs and issue["status_category"] == "new" and any(s.get("status_category") == "indeterminate" for s in subs):
+            target = flow.get("start") or t["next_status"]
+            fix("transition", t["fix_move"].format(key=key, status=status, target=target, why=t["why_parent_progress"]), key, flow.get("start"))
+    unanswered = [c for c in jira.get("comments", []) if not c["by_me"] and c["addressed_to_me"] and not c["answered"]]
+    with open(os.path.join(out, "fixes.json"), "w", encoding="utf-8") as f:
+        json.dump(fixes, f, ensure_ascii=False, indent=1)
+
+    # ---- mail and Teams
+    comms = []
+    if ok["mail"]:
+        for m in data["mail"]["items"]:
+            if m["flagged"] or (not m["automated"] and not m["last_from_me"] and m["expects_reply"]):
+                when = ts(m["received"])
+                comms.append({"src": t["mail"], "who": m["from"], "what": m["ask"] or m["subject"], "subject": m["subject"],
+                              "when": when, "overdue": when < since})
+    if ok["teams"]:
+        for c in data["teams"]["items"]:
+            if not c["last_from_me"] and c["expects_reply"]:
+                when = ts(c["last_at"])
+                comms.append({"src": t["teams_l"], "who": c["last_from"], "what": c["ask"], "subject": c["chat"],
+                              "when": when, "overdue": when < since})
+    comms.sort(key=lambda c: (not c["overdue"], c["when"]))
+
+    # ---- priorities
+    actions = []
+    for pr in sorted(gh.get("review_requested", []), key=lambda p: (not p["direct"], p["created"])):
+        if not pr["draft"]:
+            actions.append(t["act_review"].format(pr=pr_ref(pr), a=pr["author"]) + f" · {pr['url']}")
+    for pr in gh.get("followups", []):
+        if any(n["code"] in ("new_commits", "threads_answered") for n in pr["notes"]):
+            actions.append(t["act_followup"].format(pr=pr_ref(pr), notes="; ".join(code(lang, n) for n in pr["notes"])))
+    for c in comms:
+        if c["overdue"]:
+            actions.append(t["act_comm"].format(who=c["who"], src=c["src"], ask=c["what"]))
+    order = ["answer_threads", "changes_requested", "read_comments", "conflicts", "fix_ci", "ready_to_merge"]
+    mine_todo = [p for p in gh.get("mine", []) if any(x["code"] in order for x in p["todo"])]
+    mine_todo.sort(key=lambda p: min(order.index(x["code"]) for x in p["todo"] if x["code"] in order))
+    for pr in mine_todo:
+        actions.append(t["act_mine"].format(pr=pr_ref(pr), todo="; ".join(code(lang, x) for x in pr["todo"])))
+    for r in risk_items:
+        actions.append(t["act_risk"].format(key=r["key"], b=branch, rel=r["release"]))
+    for c in unanswered:
+        actions.append(t["act_jira_comment"].format(key=c["key"], who=c["author"]))
+    for c in comms:
+        if not c["overdue"]:
+            actions.append(t["act_comm"].format(who=c["who"], src=c["src"], ask=c["what"]))
+
+    # ---- output
+    lines.append(f"## ☀️ {t['title']} · {fmt_day(lang, today)}")
+    if phase_text:
+        lines.append(f"**{t['release']}:** {phase_text}")
+    if risk_items:
+        lines.append(f"**{t['risk_title'].format(b=branch)}:**")
+        for r in risk_items:
+            lines.append("- " + t["risk_line"].format(key=r["key"], status=r["status"], b=branch, when=fmt_day(lang, r["when"]), rel=r["release"], mine=f" · {r['pr']}"))
+    for pr in risk_open:
+        lines.append("- " + t["risk_open"].format(pr=pr_ref(pr), b=branch, cut=fmt_day(lang, rel["regression_start"]), v=rel["version"]))
+    if rel and not risk_items and ok["jira"]:
+        lines.append(t["risk_none"].format(b=branch))
+
+    if actions:
+        lines.append(f"\n### {t['first']}")
+        lines += [f"{i}. {a}" for i, a in enumerate(actions[:CAP], 1)]
+
+    pr_lines = []
+    rr = gh.get("review_requested", [])
+    if rr:
+        pr_lines.append(f"**{t['to_review']} ({gh.get('review_requested_total', len(rr))})**")
+        pr_lines += capped(lang, [f"- {pr_ref(p)}{' [draft]' if p['draft'] else ''} {p['title'][:70]} — @{p['author']} · {ago(now, ts(p['created']))} · "
+                                  f"{t['direct'] if p['direct'] else t['team']}{' · ' + t['rereview'] if p['my_last_review'] else ''}" for p in rr])
+    fu = gh.get("followups", [])
+    if fu:
+        pr_lines.append(f"**{t['followups']} ({len(fu)})**")
+        pr_lines += capped(lang, [f"- {pr_ref(p)} {p['title'][:70]} — @{p['author']} · {'; '.join(code(lang, n) for n in p['notes'])}" for p in fu])
+    mn = gh.get("mentioned", [])
+    if mn:
+        pr_lines.append(f"**{t['mentioned']} ({len(mn)})**")
+        pr_lines += capped(lang, [f"- {pr_ref(p)} {p['title'][:70]} — @{p['author']}" for p in mn])
+    idle_limit = 30
+    stale = [p for p in gh.get("mine", []) if ts(p["updated"]) and (now - ts(p["updated"])).days >= idle_limit]
+    active = [p for p in gh.get("mine", []) if p not in stale]
+    todo = [p for p in active if p["todo"]]
+    if todo:
+        pr_lines.append(f"**{t['mine']} ({len(todo)})**")
+        pr_lines += capped(lang, [f"- {pr_ref(p)}{' [draft]' if p['draft'] else ''} {p['title'][:60]} · {'; '.join(code(lang, x) for x in p['todo'])}" for p in todo])
+    waiting = len(active) - len(todo)
+    if waiting:
+        pr_lines.append(t["waiting_others"].format(n=waiting))
+    if stale:
+        pr_lines.append(t["stale"].format(d=idle_limit, list=", ".join(pr_ref(p) for p in stale)))
+    moves = [p for p in gh.get("merged_org", []) if p.get("affects")]
+    if moves:
+        pr_lines.append(f"**{t['story_moves']}:** " + "; ".join(f"{pr_ref(p)} → {p['base']} (#{', #'.join(map(str, p['affects']))})" for p in moves[:CAP]))
+    if gh.get("issues"):
+        pr_lines.append(f"**{t['issues_gh']}:** " + ", ".join(pr_ref(i) for i in gh["issues"][:CAP]))
+    if pr_lines:
+        lines.append(f"\n### {t['prs']}")
+        lines += pr_lines
+
+    if fixes or unanswered or forgotten:
+        lines.append(f"\n### {t['jira']}")
+        if fixes:
+            lines.append(f"**{t['fixes']}**")
+            lines += capped(lang, [f"{f['n']}. {f['text']}" for f in fixes], 10)
+        if forgotten:
+            lines.append(t["forgotten"].format(n=len(forgotten), list=", ".join(forgotten[:8]) + (" …" if len(forgotten) > 8 else "")))
+        if unanswered:
+            lines.append(f"**{t['unanswered']}**")
+            lines += capped(lang, [f"- {c['key']} · {c['author']} · {fmt_day(lang, c['created'])}: {c.get('text', '')[:90]}" for c in unanswered])
+
+    if comms:
+        lines.append(f"\n### {t['comms']}")
+        lines += capped(lang, [f"- {'⏰ ' if c['overdue'] else ''}{c['who']} ({c['src']}, {ago(now, c['when'])}) · {c['subject'][:50]}: {c['what']}" for c in comms], 8)
+
+    if ok["calendar"]:
+        events = [e for e in data["calendar"]["events"] if not e["cancelled"] and e["response"] != "declined"
+                  and e["show_as"] != "free" and not e.get("all_day")]
+        events.sort(key=lambda e: e["start"])
+        daily = re.compile(r"daily|stand.?up|dailies|scrum", re.IGNORECASE)
+        text = " · ".join(f"{ts(e['start']).astimezone(zone).strftime('%H:%M')} {'**' + e['subject'] + '**' if daily.search(e['subject']) else e['subject']}" for e in events)
+        lines.append(f"\n### {t['today']}\n{text or t['no_meetings']}")
+
+    cov = []
+    cov.append(t["cov_gh"].format(a=len(rr), b=len(fu), c=len(gh.get("mine", []))))
+    cov.append(f"local ✓ {len(act)}")
+    for s in COLLECTED:
+        d = data[s]
+        if d.get("status") == "ok":
+            n = len(d.get("items") or d.get("issues") or d.get("events") or [])
+            cov.append(f"{s} ✓ {n} ({d['pages']}p)")
+        else:
+            cov.append(f"{s} ⚠ {t['unavailable']}")
+    lines.append(f"\n_{t['coverage']}: {' · '.join(cov)}_")
+    print("\n".join(lines))
+
+    # ---- facts for the daily script
+    prev = ctx["previous_workday"]
+    print(f"\n<!-- {t['facts']} -->")
+    sprint = jira.get("sprint")
+    if sprint:
+        print(f"sprint: {sprint.get('name')} · goal: {sprint.get('goal') or '-'} · ends {sprint.get('end') or '-'}")
+    if phase_text:
+        print(f"release: {phase_text}")
+    print(f"yesterday ({prev}):")
+    for key, tk in sorted(act.items()):
+        d = tk["days"].get(prev)
+        if not d:
+            continue
+        summary = issues.get(key, {}).get("summary", "")
+        counts = ", ".join(f"{k} {v}" for k, v in d.items() if k != "subjects" and v)
+        print(f"- {key} {summary[:70]} · {counts} · {' | '.join(d['subjects'])}")
+    in_progress = [i for i in issues.values() if i.get("assignee_me") and i["status_category"] == "indeterminate"
+                   and i["key"] not in forgotten and (i.get("in_sprint") or i["key"] in act)
+                   and (not flow_for(cfg, i["key"]).get("merged")
+                        or before(flow_for(cfg, i["key"]), i["status"], flow_for(cfg, i["key"])["merged"]) is not False)][:10]
+    print("in progress (mine): " + "; ".join(f"{i['key']} {i['summary'][:50]} ({i['status']})" for i in in_progress))
+    print("first things: " + " | ".join(actions[:CAP]))
+    blockers = [f"{pr_ref(p)} waiting review {ago(now, ts(p['created']))} ({'; '.join(code(lang, x) for x in p['wait'])})"
+                for p in active if not p["todo"] and any(x["code"] == "review_from" for x in p["wait"]) and ts(p["updated"]) < since]
+    blockers += [f"{pr_ref(p)} CI failing" for p in active if any(x["code"] == "fix_ci" for x in p["todo"])]
+    blockers += [f["text"] for f in fixes if f["kind"] in ("ask", "raise")]
+    blockers += [f"{r['key']} in {branch} untested → {r['release']}" for r in risk_items]
+    print("possible impediments: " + (" | ".join(blockers) or "none"))
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in ("init", "schema", "check", "render"):
+        sys.exit(__doc__)
+    {"init": run_init, "schema": run_schema, "check": run_check, "render": run_render}[sys.argv[1]](sys.argv[2:])
+
+
+if __name__ == "__main__":
+    main()
