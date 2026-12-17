@@ -9,18 +9,18 @@ These are Claude skills, so they work the same on macOS, Linux and Windows and u
 | Command | What it does |
 |---|---|
 | `/dev-flow:new-subtask ABC-123` | Creates the ticket's branch with the name Jira suggests, in a new worktree, installs dependencies and opens a Claude session that plans it. A sub-task gets a `feature/` branch from its story's branch, which is created from develop if missing. A story gets a `story/` branch from develop. |
-| `/dev-flow:good-morning` | PRs waiting for your review, the state of yours, and what landed in the last 24 h |
+| `/dev-flow:good-morning` | Morning summary. With a work setup: reviews requested, follow-ups, mentions and your PRs across the whole GitHub organization, Jira board checks with proposed fixes, pending and overdue mail and Teams, today's meetings, and a script for the daily scrum. Otherwise: the current repo's PRs and what landed in the last 24 h |
 | `/dev-flow:review-pr [n]` | Picks a PR and reviews it |
 | `/dev-flow:close-pr [branch]` | Removes a merged PR's worktree, Herdr space and local branch |
 | `/dev-flow:good-bye [days]` | Fills pending Jira worklogs from git, GitHub, your calendar and Teams, and gives you the time sheet for your HR tool |
 | `/dev-flow:my-stories` | Your open story branches |
 
-Run them inside a repo, except `good-bye`. None of them pushes, deletes or writes to Jira before showing you what it will do and asking.
+Run them inside a repo, except `good-bye` and `good-morning` with a work setup. None of them pushes, deletes or writes to Jira before showing you what it will do and asking.
 
 ## Install
 
 1. Install [Claude Code](https://claude.com/claude-code), `git`, `gh` (logged in) and Python 3.
-2. In claude.ai → Settings → Connectors, connect **Atlassian** (for `new-subtask` and `good-bye`) and **Microsoft 365** (for `good-bye`).
+2. In claude.ai → Settings → Connectors, connect **Atlassian** (for `new-subtask`, `good-morning` and `good-bye`) and **Microsoft 365** (for `good-morning` and `good-bye`).
 3. Clone the repo and run the installer:
 
    ```sh
@@ -55,7 +55,7 @@ To update, run `git pull`, then `claude plugin marketplace update dev-flow` and 
 |---|---|
 | `jira.site` | Your Jira site. Required by `new-subtask` and `good-bye` |
 | `jira.projects` | Ticket prefixes to look for in PRs and branches. Empty: any `ABC-123` |
-| `github.owner` | GitHub organization or user `good-bye` searches. Empty: GitHub is skipped |
+| `github.owner` | GitHub organization or user `good-morning` and `good-bye` search. Empty: `good-bye` skips GitHub and `good-morning` only looks at the current repo. With it and the Jira or Microsoft 365 connector, `good-morning` runs its work mode |
 | `repos` | Folders with your repos, for `good-bye` |
 | `worktrees` | Where worktrees go. Empty: Herdr's worktrees folder, or `~/.herdr/worktrees` |
 | `workday` | Working hours per weekday (default 9–13 and 14–17, Monday to Friday); the daily total comes from them |
@@ -65,4 +65,4 @@ To update, run `git pull`, then `claude plugin marketplace update dev-flow` and 
 
 ## Layout
 
-`skills/<command>/SKILL.md` holds each command. `scripts/` holds the Python helpers they use: config, repo info, branch names, your stories, and activity for worklogs. `.claude-plugin/` makes this repo both the plugin and its marketplace.
+`skills/<command>/SKILL.md` holds each command. `scripts/` holds the Python helpers they use: config, repo info, branch names, your stories, activity for worklogs, and the GitHub organization inbox for the morning summary. `.claude-plugin/` makes this repo both the plugin and its marketplace.
