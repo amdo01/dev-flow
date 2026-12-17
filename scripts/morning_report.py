@@ -7,11 +7,11 @@ The deterministic part of good-morning. Every run of the skill goes through it:
                   github.json, activity.txt, activity.json and context.json in today's
                   folder (~/.cache/dev-flow/morning/<date>). Prints the folder, the windows,
                   the Jira keys to fetch and the files still missing.
-  schema <src>    prints exactly how to collect a source (jira, mail, teams, calendar) and
+  schema <src>    prints exactly how to collect a source (jira, mail, calendar) and
                   the JSON shape to write. Give it verbatim to the subagent that collects it.
   check           validates every file. Exits 1 and lists what is missing or wrong.
   render          runs check, then applies every rule (Jira board, release risk, pending
-                  mail and Teams, priorities) and prints the summary, followed by the facts
+                  mail, priorities) and prints the summary, followed by the facts
                   for the daily script. Also writes fixes.json (the numbered board warnings, each with its fixes).
 
 A source may be {"status": "unavailable", "reason": "..."} when its connector is missing;
@@ -23,8 +23,8 @@ import config
 from github_inbox import DAYS, key_regex, keys_in, workday_start, zone_of
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SOURCES = ["github", "activity", "jira", "mail", "teams", "calendar"]
-COLLECTED = ["jira", "mail", "teams", "calendar"]
+SOURCES = ["github", "activity", "jira", "mail", "calendar"]
+COLLECTED = ["jira", "mail", "calendar"]
 CAP = 5
 
 # ---------------------------------------------------------------- dates
@@ -299,32 +299,6 @@ Write <folder>/mail.json with one item per unread message from those people, plu
 Leave out read messages that aren't flagged. No items is a valid answer.
 If the Microsoft 365 connector is missing: {"source": "mail", "status": "unavailable", "reason": "..."}.""",
 
-"teams": """Collect Teams conversations waiting for the user. Read-only: never send anything.
-Get the user's email and name with get_me.
-
-Window: <since> (the previous workday). Teams is high-volume: never search further back, never search by
-the user's name (it matches nearly every message), and never use any other query than these two.
-Pages are fetched in parallel: request offsets 0, 25, 50 and 75 of both searches in one turn; for a search
-whose last page still has nextOffset, request its next four offsets in one more turn.
-1. To me: chat_message_search with query "*", recipient = <my email>, afterDateTime = <since>, limit 25,
-   at most 8 pages (offsets 0 to 175).
-2. From me: the same with sender = <my email> instead of recipient, at most 4 pages.
-3. Channel posts are not covered (recipient excludes them); GitHub and Jira cover mentions there.
-4. A message's real time is its id (epoch milliseconds), not createdDateTime. Convert it to the timezone.
-5. Group by conversation (chat or channel thread). For each one: who wrote last and when, whether that was me,
-   whether it mentions me, and expects_reply: someone else addressed me (a question or request to me, a mention,
-   or anything in a 1:1 that calls for an answer) and I wrote nothing after it. Greetings, thanks, FYIs and
-   group chatter that isn't addressed to me are false.
-Write <folder>/teams.json:
-{
-  "source": "teams", "status": "ok", "complete": true, "pages": <pages read>,
-  "items": [ {"chat": "name or people", "kind": "oneOnOne|group|meeting|channel", "last_at": "ISO datetime with offset",
-              "last_from": "Name", "last_from_me": false, "mentions_me": false, "expects_reply": true,
-              "ask": "what they want from me, in a few words, in the user's language"} ]
-}
-One item per conversation with activity in the window.
-If the Microsoft 365 connector is missing: {"source": "teams", "status": "unavailable", "reason": "..."}.""",
-
 "calendar": """Collect today's calendar. Read-only.
 
 1. outlook_calendar_search with query "*", afterDateTime = <today> 00:00, beforeDateTime = <today> 23:59,
@@ -345,13 +319,11 @@ TOOLS = {
     "jira": [ATL + n for n in ("getAccessibleAtlassianResources", "atlassianUserInfo", "searchJiraIssuesUsingJql",
                                "listJiraIssueComments", "executeRead")],
     "mail": [M365 + n for n in ("get_me", "outlook_email_search")],
-    "teams": [M365 + n for n in ("get_me", "chat_message_search")],
     "calendar": [M365 + "outlook_calendar_search"],
 }
 INPUTS = {
     "jira": ["jira_site", "jira_board", "jira_keys", "since", "timezone"],
     "mail": ["lookback", "timezone", "mail_ignore"],
-    "teams": ["since", "timezone"],
     "calendar": ["today", "timezone"],
 }
 
@@ -371,8 +343,6 @@ REQUIRED = {
     "jira": {"issues": {"key": str, "summary": str, "status": str, "status_category": str, "assignee_me": bool, "updated": str},
              "comments": {"key": str, "author": str, "created": str, "by_me": bool, "addressed_to_me": bool, "answered": bool}},
     "mail": {"items": {"received": str, "from": str, "subject": str, "unread": bool, "flagged": bool, "ask": str}},
-    "teams": {"items": {"chat": str, "kind": str, "last_at": str, "last_from": str, "last_from_me": bool,
-                        "mentions_me": bool, "expects_reply": bool, "ask": str}},
     "calendar": {"events": {"start": str, "end": str, "subject": str, "cancelled": bool, "response": str, "show_as": str}},
 }
 
@@ -468,10 +438,10 @@ L = {
     "title": "Buenos días", "first": "Para hoy", "prs": "PRs", "to_review": "Para revisar", "followups": "Seguimiento",
     "mine": "Tuyas con tareas", "waiting_others": "{n} más tuyas esperando a otros", "stale": "Paradas {d}+ días: {list} (¿cerrar o retomar?)",
     "mentioned": "Te mencionan", "story_moves": "Mergeado en tus ramas story", "jira": "Jira", "fixes": "Tablero Jira (dime cuáles aplico)",
-    "unanswered": "Comentarios sin responder", "comms": "Correo y Teams", "today": "Hoy", "no_meetings": "sin reuniones",
+    "unanswered": "Comentarios sin responder", "today": "Hoy", "no_meetings": "sin reuniones",
     "release": "Release", "coverage": "Cobertura", "more": "+{n} más", "direct": "directa", "team": "vía equipo",
     "rereview": " (re-revisión)", "old": "{a}", "overdue": "atrasado", "new": "nuevo", "unavailable": "no disponible", "capped": "recortado", "move_to": "Pasar a **{target}**",
-    "mail": "correo", "teams_l": "Teams", "issues_gh": "Issues de GitHub asignadas",
+    "mail": "correo", "issues_gh": "Issues de GitHub asignadas",
     "phase_sprint": "{v}: corte de {b} el {cut} (en {n} días laborables) · regresión {rs}–{re} · despliegue {dep}",
     "phase_regression": "{v} en regresión hasta el {re} (despliegue {dep}). Lo que entre ahora en {b} va a la siguiente release",
     "phase_deploy": "{v} regresionada, despliegue el {dep}",
@@ -482,6 +452,9 @@ L = {
     "risk_none": "Nada tuyo en {b} sin probar",
     "fix_move": "{key} ({status}) → {target}: {why}", "fix_start": "{key} ({status}) → {target}: {why}",
     "why_pr_open": "tiene la PR {pr} abierta", "why_merged": "su PR {pr} está mergeada",
+    "why_merged_story": "su PR {pr} está mergeada en {base}", "why_merged_dev": "su PR {pr} está mergeada en {b}",
+    "why_story_dev": "su story llegó a {b} ({pr})", "why_parent_done": "su historia {parent} está publicada",
+    "via": "pasando por", "do_merge": "🔀 Validada por QA, mergear a {b}: {key}",
     "why_work": "hay trabajo tuyo ({days})", "why_parent_progress": "tiene subtareas en curso",
     "why_children_done": "todas sus subtareas están terminadas", "fix_assign": "{key} no está asignado a ti y has trabajado en él ({days}): ¿asignártelo?",
     "fix_stale": "{key} ({status}) sin actividad desde {last}: ¿bloqueado? Márcalo o comenta el impedimento",
@@ -506,7 +479,7 @@ L = {
     "w_news": "🔔 Novedades en PRs que revisaste: ", "w_mentioned": "🔔 Te mencionan: ", "w_story": "🔀 Mergeado en tus ramas story: ",
     "w_forgotten": "🗂️ Asignadas, fuera del sprint y sin movimiento {d}+ días (¿cerrar o devolver?): ",
     "w_stale": "💤 PRs paradas {d}+ días (¿cerrar o retomar?): ", "w_issues": "Issues de GitHub asignadas: ",
-    "src_jira": "Jira", "src_mail": "correo", "src_teams": "Teams", "src_calendar": "calendario",
+    "src_jira": "Jira", "src_mail": "correo", "src_calendar": "calendario",
     "act_review": "Revisar {pr} de @{a}", "act_followup": "Mirar {pr}: {notes}", "act_mine": "{pr}: {todo}",
     "act_comm": "Responder a {who} ({src}): {ask}", "act_jira_comment": "Responder en {key} a {who}",
     "act_risk": "Probar o avisar: {key} está en {b} sin probar y entra en {rel}",
@@ -516,10 +489,10 @@ L = {
     "title": "Good morning", "first": "Today", "prs": "PRs", "to_review": "To review", "followups": "Follow-ups",
     "mine": "Yours with something to do", "waiting_others": "{n} more of yours waiting on others", "stale": "Idle {d}+ days: {list} (close or revive?)",
     "mentioned": "Mentioning you", "story_moves": "Merged into your story branches", "jira": "Jira", "fixes": "Jira board (tell me which to apply)",
-    "unanswered": "Unanswered comments", "comms": "Mail and Teams", "today": "Today", "no_meetings": "no meetings",
+    "unanswered": "Unanswered comments", "today": "Today", "no_meetings": "no meetings",
     "release": "Release", "coverage": "Coverage", "more": "+{n} more", "direct": "direct", "team": "via team",
     "rereview": " (re-review)", "old": "{a}", "overdue": "overdue", "new": "new", "unavailable": "unavailable", "capped": "capped", "move_to": "Move to **{target}**",
-    "mail": "mail", "teams_l": "Teams", "issues_gh": "GitHub issues assigned",
+    "mail": "mail", "issues_gh": "GitHub issues assigned",
     "phase_sprint": "{v}: {b} is cut on {cut} (in {n} workdays) · regression {rs}–{re} · deploy {dep}",
     "phase_regression": "{v} in regression until {re} (deploy {dep}). What reaches {b} now goes to the next release",
     "phase_deploy": "{v} regression done, deploy on {dep}",
@@ -530,6 +503,9 @@ L = {
     "risk_none": "Nothing of yours in {b} untested",
     "fix_move": "{key} ({status}) → {target}: {why}", "fix_start": "{key} ({status}) → {target}: {why}",
     "why_pr_open": "its PR {pr} is open", "why_merged": "its PR {pr} is merged",
+    "why_merged_story": "its PR {pr} is merged into {base}", "why_merged_dev": "its PR {pr} is merged into {b}",
+    "why_story_dev": "its story reached {b} ({pr})", "why_parent_done": "its story {parent} is released",
+    "via": "via", "do_merge": "🔀 QA validated, merge into {b}: {key}",
     "why_work": "you worked on it ({days})", "why_parent_progress": "it has subtasks in progress",
     "why_children_done": "all its subtasks are done", "fix_assign": "{key} isn't assigned to you and you worked on it ({days}): assign it to you?",
     "fix_stale": "{key} ({status}) no activity since {last}: blocked? Flag it or comment the impediment",
@@ -554,7 +530,7 @@ L = {
     "w_news": "🔔 News on PRs you reviewed: ", "w_mentioned": "🔔 Mentioning you: ", "w_story": "🔀 Merged into your story branches: ",
     "w_forgotten": "🗂️ Assigned, out of the sprint and idle {d}+ days (close or hand back?): ",
     "w_stale": "💤 PRs idle {d}+ days (close or resume?): ", "w_issues": "GitHub issues assigned: ",
-    "src_jira": "Jira", "src_mail": "mail", "src_teams": "Teams", "src_calendar": "calendar",
+    "src_jira": "Jira", "src_mail": "mail", "src_calendar": "calendar",
     "act_review": "Review {pr} by @{a}", "act_followup": "Check {pr}: {notes}", "act_mine": "{pr}: {todo}",
     "act_comm": "Reply to {who} ({src}): {ask}", "act_jira_comment": "Reply on {key} to {who}",
     "act_risk": "Test or warn: {key} is in {b} untested and goes into {rel}",
@@ -603,9 +579,40 @@ def capped(lang, lines, cap=CAP):
 # ---------------------------------------------------------------- Jira flow
 
 
-def flow_for(cfg, key):
+def flow_for(cfg, key, issue_type=None):
+    """The workflow of a ticket: its project's flow, or the one of its issue type when the
+    project lists several (jira.flow.<PROJECT>.workflows, each with types, order, transitions
+    and the states start/review/qa/merge_wait/release/done/tested/resolved)."""
     flows = (cfg.get("jira") or {}).get("flow") or {}
-    return flows.get(key.split("-")[0]) or flows.get("default") or {}
+    project = flows.get(key.split("-")[0]) or flows.get("default") or {}
+    workflows = project.get("workflows")
+    if not workflows:
+        flow = dict(project)
+        flow.setdefault("qa", flow.get("merged"))  # older configs
+        return flow
+    wanted = (issue_type or "").lower()
+    chosen = next((w for w in workflows if wanted in [t.lower() for t in w.get("types", [])]), workflows[0])
+    return {**chosen, "story_prefix": project.get("story_prefix", "story/")}
+
+
+def path_to(flow, status, target):
+    """Shortest chain of legal transitions from status to target (without passing through
+    the discarded state), or None when the workflow has no transitions or no way there."""
+    graph = {k.lower(): v for k, v in (flow.get("transitions") or {}).items()}
+    if not graph or not status or not target:
+        return None
+    skip = (flow.get("discarded") or "").lower()
+    queue, seen = [(status, [])], {status.lower()}
+    while queue:
+        node, path = queue.pop(0)
+        for nxt in graph.get(node.lower(), []):
+            if nxt.lower() in seen or (nxt.lower() == skip and nxt.lower() != target.lower()):
+                continue
+            if nxt.lower() == target.lower():
+                return path + [nxt]
+            seen.add(nxt.lower())
+            queue.append((nxt, path + [nxt]))
+    return None
 
 
 def position(flow, status):
@@ -675,7 +682,7 @@ def run_render(args):
         issue = issues.get(key)
         if not issue:
             continue
-        flow = flow_for(cfg, key)
+        flow = flow_for(cfg, key, issue.get("type"))
         if tested(flow, issue) is not False:
             continue
         r = release_for(cfg, as_date(when))
@@ -690,8 +697,16 @@ def run_render(args):
     # ---- Jira checks
     fixes = []
 
-    def fix(kind, text, key, target=None):
-        fixes.append({"n": len(fixes) + 1, "kind": kind, "key": key, "target": target, "text": text})
+    to_merge = []
+
+    def fix(kind, text, key, target=None, path=None, asks=None):
+        item = {"n": len(fixes) + 1, "kind": kind, "key": key, "target": target, "text": text}
+        if kind == "transition":
+            steps = path or [target]
+            item["path"] = steps
+            prev = [issues[key]["status"]] + steps[:-1]
+            item["asks"] = [f"{a} → {b}: {asks[f'{a}>{b}']}" for a, b in zip(prev, steps) if f"{a}>{b}" in asks]
+        fixes.append(item)
 
     open_by_key, merged_by_key = {}, {}
     for pr in gh.get("mine", []):
@@ -705,20 +720,44 @@ def run_render(args):
     for key, issue in issues.items():
         if issue["status_category"] == "done":
             continue
-        flow = flow_for(cfg, key)
+        flow = flow_for(cfg, key, issue.get("type"))
         status = issue["status"]
         mine = issue.get("assignee_me")
         work_days = sorted(d for d, x in act.get(key, {}).get("days", {}).items()
                            if any(x[k] for k in ("commit", "edit", "session", "pr", "gh_commit")))
         pr_open, pr_merged = open_by_key.get(key), merged_by_key.get(key)
-        if mine and pr_open and not pr_open["draft"] and flow.get("review") and before(flow, status, flow["review"]):
-            fix("transition", t["fix_move"].format(key=key, status=status, target=flow["review"], why=t["why_pr_open"].format(pr=pr_ref(pr_open))), key, flow["review"])
-        elif mine and pr_merged and not pr_open and flow.get("merged") and before(flow, status, flow["merged"]):
-            fix("transition", t["fix_move"].format(key=key, status=status, target=flow["merged"], why=t["why_merged"].format(pr=pr_ref(pr_merged))), key, flow["merged"])
-        elif (work_days or pr_open) and (issue["status_category"] == "new" or (flow.get("start") and before(flow, status, flow["start"]))):
-            target = flow.get("start") or t["next_status"]
+        story = flow.get("story_prefix") or "story/"
+        target, why = None, None
+        if mine and flow.get("resolved"):
+            # incident flow: merged into the release branch means resolved
+            if pr_merged and not pr_open and pr_merged["base"] == branch:
+                target, why = flow["resolved"], t["why_merged_dev"].format(pr=pr_ref(pr_merged), b=branch)
+        elif mine and pr_merged and not pr_open:
+            if (pr_merged.get("head") or "").startswith(story) and pr_merged["base"] == branch:
+                # the story branch itself reached develop: QA was done on its ephemeral environment
+                target, why = flow.get("release"), t["why_story_dev"].format(pr=pr_ref(pr_merged), b=branch)
+            elif pr_merged["base"].startswith(story) and pr_merged.get("in_release_branch"):
+                target, why = flow.get("release"), t["why_story_dev"].format(pr=pr_ref(pr_merged), b=branch)
+            elif pr_merged["base"].startswith(story):
+                target, why = flow.get("qa"), t["why_merged_story"].format(pr=pr_ref(pr_merged), base=pr_merged["base"])
+            elif pr_merged["base"] == branch:
+                # small task or bug straight to develop: QA tests in develop
+                target, why = flow.get("qa"), t["why_merged_dev"].format(pr=pr_ref(pr_merged), b=branch)
+        elif mine and pr_open and not pr_open["draft"] and flow.get("review"):
+            target, why = flow["review"], t["why_pr_open"].format(pr=pr_ref(pr_open))
+        if not target and (work_days or pr_open) and flow.get("start") and (issue["status_category"] == "new" or before(flow, status, flow["start"])):
+            target = flow["start"]
             why = t["why_pr_open"].format(pr=pr_ref(pr_open)) if pr_open else t["why_work"].format(days=", ".join(fmt_day(lang, d) for d in work_days[-3:]))
-            fix("transition", t["fix_start"].format(key=key, status=status, target=target, why=why), key, flow.get("start"))
+        parent = issues.get(issue.get("parent") or "")
+        if flow.get("done_shortcut") and parent and parent["status_category"] == "done" and parent["status"] != (flow.get("discarded") or "") \
+                and issue["status_category"] != "done":
+            target, why = flow.get("done"), t["why_parent_done"].format(parent=parent["key"])
+        if target and before(flow, status, target):
+            fix("transition", t["fix_move"].format(key=key, status=status, target=target, why=why), key, target,
+                path_to(flow, status, target), flow.get("asks") or {})
+        if mine and status.lower() == (flow.get("merge_wait") or "").lower() and not (pr_merged and pr_merged["base"] == branch) \
+                and rel and rel.get("phase") == "sprint":
+            to_merge.append(key)
         if not mine and work_days and not issue.get("subtasks"):
             fix("assign", t["fix_assign"].format(key=key, days=", ".join(fmt_day(lang, d) for d in work_days[-3:])), key)
         last = max([as_date(d) for d in work_days] + [as_date(issue["updated"])] +
@@ -764,7 +803,7 @@ def run_render(args):
     with open(os.path.join(out, "fixes.json"), "w", encoding="utf-8") as f:
         json.dump(groups, f, ensure_ascii=False, indent=1)
 
-    # ---- mail and Teams
+    # ---- mail
     comms = []
     if ok["mail"]:
         for m in data["mail"]["items"]:
@@ -772,12 +811,6 @@ def run_render(args):
                 when = ts(m["received"])
                 comms.append({"src": t["mail"], "who": m["from"], "what": m["ask"] or m["subject"], "subject": m["subject"],
                               "when": when, "overdue": when < since})
-    if ok["teams"]:
-        for c in data["teams"]["items"]:
-            if not c["last_from_me"] and c["expects_reply"]:
-                when = ts(c["last_at"])
-                comms.append({"src": t["teams_l"], "who": c["last_from"], "what": c["ask"], "subject": c["chat"],
-                              "when": when, "overdue": when.date() < now.date()})
     comms.sort(key=lambda c: (not c["overdue"], c["when"]))
 
     # ---- how things are named: a ticket is always "KEY name", a PR always "KEY name · repo#n" (linked)
@@ -821,6 +854,8 @@ def run_render(args):
     mine_todo.sort(key=lambda p: min(order.index(x["code"]) for x in p["todo"] if x["code"] in order))
     for pr in mine_todo:
         actions.append(t["do_mine"].format(pr=pr_label(pr, url=True), todo=cap1("; ".join(code(lang, x) for x in pr["todo"]))))
+    for k in to_merge:
+        actions.append(t["do_merge"].format(key=tk(k), b=branch))
     for c in unanswered:
         actions.append(t["do_jira_comment"].format(key=tk(c["key"]), who=c["author"]))
     for c in comms:
@@ -885,7 +920,10 @@ def run_render(args):
         lines.append(f"\n### {t['fixes']}")
         for g in groups:
             if g["fixes"][0]["kind"] == "transition" and g["fixes"][0].get("target"):
-                lines.append(f"{g['n']}. → **{g['fixes'][0]['target']}**: " + "; ".join(tk(f["key"], 35) for f in g["fixes"]))
+                def via(f):
+                    extra = f" ({t['via']} {' → '.join(f['path'][:-1])})" if len(f.get("path") or []) > 1 else ""
+                    return tk(f["key"], 35) + extra + (" ⚠ " + "; ".join(f["asks"]) if f.get("asks") else "")
+                lines.append(f"{g['n']}. → **{g['fixes'][0]['target']}**: " + "; ".join(via(f) for f in g["fixes"]))
             else:
                 key = g["fixes"][0]["key"]
                 lines.append(f"{g['n']}. " + g["text"].replace(key, tk(key, 35), 1))
@@ -919,8 +957,7 @@ def run_render(args):
         print(f"- {key} {summary[:70]} · {counts} · {' | '.join(d['subjects'])}")
     in_progress = [i for i in issues.values() if i.get("assignee_me") and i["status_category"] == "indeterminate"
                    and i["key"] not in forgotten and (i.get("in_sprint") or i["key"] in act)
-                   and (not flow_for(cfg, i["key"]).get("merged")
-                        or before(flow_for(cfg, i["key"]), i["status"], flow_for(cfg, i["key"])["merged"]) is not False)][:10]
+                   and tested(flow_for(cfg, i["key"], i.get("type")), i) is not True][:10]
     print("in progress (mine): " + "; ".join(f"{i['key']} {i['summary'][:50]} ({i['status']})" for i in in_progress))
     print("first things: " + " | ".join(actions[:CAP]))
     blockers = [f"{pr_ref(p)} waiting review {ago(now, ts(p['created']))} ({'; '.join(code(lang, x) for x in p['wait'])})"

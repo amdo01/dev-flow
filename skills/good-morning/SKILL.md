@@ -1,9 +1,9 @@
 ---
 name: good-morning
-description: 'Trigger: good morning, start the day, what is pending, prepare my daily. Morning secretary: what you left pending (your and your team''s PRs, your Jira board, unanswered Teams, unread mail from people) and a script for the daily scrum; repo PRs only without a work setup.'
+description: 'Trigger: good morning, start the day, what is pending, prepare my daily. Morning secretary: what you left pending (your and your team''s PRs, your Jira board with fixes you can approve, unread mail from people, today''s meetings) and a script for the daily scrum; repo PRs only without a work setup.'
 allowed-tools: Bash(python3 *), Bash(python *), Bash(git *), Bash(gh *)
 metadata:
-  version: '4.3'
+  version: '5.0'
 ---
 
 # Activation Contract
@@ -22,8 +22,8 @@ Run `<plugin>/scripts/config.py` first (`<plugin>` is two folders above this ski
 # Hard Rules
 
 - The script `morning_report.py` decides what goes in the summary: which items are pending, the Jira board warnings, the release risk, the priorities, the caps. Do not add, drop, reorder or reword its items, and do not compute any of that yourself.
-- Never write a source file (`jira.json`, `mail.json`, `teams.json`, `calendar.json`) with made-up data. Partial data is allowed only as the schemas say (page caps, listed in `capped`). The only file you may write yourself is an `unavailable` one, for a connector this session doesn't have.
-- GitHub, mail, Teams and calendar are read-only: never comment, approve, merge, push, reply, send or mark anything.
+- Never write a source file (`jira.json`, `mail.json`, `calendar.json`) with made-up data. Partial data is allowed only as the schemas say (page caps, listed in `capped`). The only file you may write yourself is an `unavailable` one, for a connector this session doesn't have.
+- GitHub, mail and calendar are read-only: never comment, approve, merge, push, reply, send or mark anything.
 - Jira: change nothing until the user approves board warnings by number or ticket (step 5), and then only those.
 
 # Paths
@@ -38,15 +38,15 @@ Every step runs, in this order, every time.
 
 Run `<report> init` (about 30 s). It writes today's folder with GitHub (`github_inbox.py`) and local activity (`activity.py`) and prints the folder, the windows, the Jira keys to fetch and the sources still to collect. If it prints `ERROR`, tell the user and stop.
 
-## 2. Collect the four sources, in parallel
+## 2. Collect the three sources, in parallel
 
-Launch three subagents in a single message: **jira**, **mail**, and **teams + calendar** (one subagent for both). Use `subagent_type: "general-purpose"` and `model: "sonnet"` for all three: collecting is mechanical and the page caps keep it small. Give each exactly this, with nothing added about what to look for:
+Launch two subagents in a single message: **jira**, and **mail + calendar** (one subagent for both). Use `subagent_type: "general-purpose"` and `model: "sonnet"` for both: collecting is mechanical and the page caps keep it small. Give each exactly this, with nothing added about what to look for:
 
-> Run `<report> schema <source>` (for teams + calendar: `<report> schema teams calendar`) and follow its instructions exactly, read-only. Do it yourself: never launch subagents. The schema already prints the inputs and the tools to load. The user's language is `<language>`. Write the file with the Write tool, then run `<report> check` and fix every problem it lists for your source. Reply with one line per source: item count, pages read, capped searches, anything that failed.
+> Run `<report> schema <source>` (for mail + calendar: `<report> schema mail calendar`) and follow its instructions exactly, read-only. Do it yourself: never launch subagents. The schema already prints the inputs and the tools to load. The user's language is `<language>`. Write the file with the Write tool, then run `<report> check` and fix every problem it lists for your source. Reply with one line per source: item count, pages read, capped searches, anything that failed.
 
-While they run, wait: don't poll, read their files or start other work. The schemas cap every search (Teams: previous workday only, up to 8 pages fetched in parallel; mail: only unread mail this week, then at most 12 small lookups for details), so a run should stay around 40 connector calls in total.
+While they run, wait: don't poll, read their files or start other work. The schemas cap every search (mail: only unread mail this week, then at most 12 small lookups for details; calendar: one page), so a run should stay around 30 connector calls in total.
 
-If this session has no Atlassian connector, write `<folder>/jira.json` yourself as `{"source": "jira", "status": "unavailable", "reason": "no Atlassian connector"}` instead of launching that subagent. The same for mail, teams and calendar without the Microsoft 365 connector.
+If this session has no Atlassian connector, write `<folder>/jira.json` yourself as `{"source": "jira", "status": "unavailable", "reason": "no Atlassian connector"}` instead of launching that subagent. The same for mail and calendar without the Microsoft 365 connector.
 
 ## 3. Render
 
@@ -72,14 +72,22 @@ Name tickets as the summary does (`OEO-196 Guardar errores en el payout`), never
 
 ## 5. Apply board warnings (only what the user approved)
 
-Read `<folder>/fixes.json`: a list of numbered warnings, each with its `fixes` (`kind`, `key`, `target`). An approved number applies all its fixes; an approved ticket applies only that ticket's fixes. For each fix:
+Read `<folder>/fixes.json`: a list of numbered warnings, each with its `fixes`. An approved number applies all its fixes; an approved ticket applies only that ticket's fixes. The script already knows each project's workflows (`jira.flow` in the config: states per issue type and their legal transitions), so for each fix:
 
-- `transition`: get the issue's transitions (find the operation with `discover` once, then reuse it), pick the one that leads to `target`, and run `transitionJiraIssue`. If no transition leads there, say so; don't pick another.
+- `transition`: `path` is the chain of legal states from the current status to `target`. Run `transitionJiraIssue` with `targetStatus` = each state of `path`, in order, one after the other (later steps depend on earlier ones). If `asks` names a step that needs a field (e.g. the fixed version), ask the user for it before starting that ticket and pass it in `fields`. If a step fails, stop that ticket there and report the failure verbatim; never pick another status.
 - `assign`: `editJiraIssue` with assignee = the `account_id` in `jira.json`.
 - `estimate`: ask the user the new remaining time first, then `editJiraIssue`.
 - `ask`, `raise`: prompts for the user, not Jira changes. If they want a comment, show its text first, then `addOrEditJiraIssueComment`.
 
-Independent fixes go in parallel. Report one line per ticket (done, or the failure verbatim).
+Different tickets go in parallel. Report one line per ticket: the status it ended in, or the failure.
+
+How the warnings are decided (so you can explain them, not to recompute them):
+- Work on the ticket → start (Work in progress). A non-draft PR open → Revisión PR.
+- PR merged into its `story/` branch → Control de calidad (QA tests on the story's ephemeral environment). The story branch merged into develop → READY TO RELEASE, through Ready to merge.
+- Small tasks and bugs with a PR straight to develop: merged → Control de calidad (QA tests in develop).
+- Incidents (Abierta → Work in progress → Resuelta → Publicado): merged into develop → Resuelta.
+- Ready to merge is the waiting state for the regression week, when nothing can be merged into develop. Outside that week a ticket validated by QA is merged and goes on to READY TO RELEASE; the summary lists it under "Para hoy" as one to merge.
+- A sub-task whose story is Publicado → Publicado.
 
 # Repo mode
 
